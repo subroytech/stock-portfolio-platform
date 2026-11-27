@@ -115,6 +115,41 @@ describe('HoldingsTable', () => {
     expect(rowOrder()).toEqual(['holdings-row-AAA', 'holdings-row-CCC', 'holdings-row-BBB']); // null still last
   });
 
+  describe('consolidated ("All Portfolio") usage', () => {
+    const merged = {
+      ...holding, id: 'consolidated:AAPL', symbol: 'AAPL',
+      heldIn: [
+        { portfolioId: '1', portfolioName: 'Fidelity', quantity: 5 },
+        { portfolioId: '2', portfolioName: 'Empower', quantity: 5 },
+      ],
+    };
+
+    test('without a portfolioId the Transaction History tab is not offered at all', () => {
+      render(<HoldingsTable holdings={[merged]} />);
+      expect(screen.queryByTestId('holdings-tab-history')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^MAJOR/ })).toBeInTheDocument();
+    });
+
+    test('with a portfolioId the Transaction History tab is still there (single-portfolio views unchanged)', () => {
+      render(<HoldingsTable holdings={[holding]} portfolioId="p1" />);
+      expect(screen.getByTestId('holdings-tab-history')).toBeInTheDocument();
+    });
+
+    test('rows carrying heldIn get a "Held in" column: a count for several portfolios, the name for one', () => {
+      const single = { ...holding, id: 'consolidated:MSFT', symbol: 'MSFT', heldIn: [{ portfolioId: '1', portfolioName: 'Fidelity', quantity: 3 }] };
+      render(<HoldingsTable holdings={[merged, single]} />);
+      expect(screen.getByRole('columnheader', { name: 'Held in' })).toBeInTheDocument();
+      const multiCell = screen.getAllByText('2 portfolios')[0];
+      expect(multiCell).toHaveAttribute('title', 'Fidelity: 5 sh\nEmpower: 5 sh');
+      expect(screen.getAllByText('Fidelity').length).toBeGreaterThan(0);
+    });
+
+    test('ordinary single-portfolio rows (no heldIn) get no "Held in" column', () => {
+      render(<HoldingsTable holdings={[holding]} portfolioId="p1" />);
+      expect(screen.queryByRole('columnheader', { name: 'Held in' })).not.toBeInTheDocument();
+    });
+  });
+
   describe('Major/Minor Holdings tabs', () => {
     function sizedHoldings() {
       return [

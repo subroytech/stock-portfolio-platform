@@ -220,6 +220,38 @@ describe('TabShell', () => {
       expect(screen.getByTestId('portfolio-subtab-flex')).not.toHaveClass('hidden');
     });
 
+    test('"All Portfolio" is mounted lazily on first click, then shows alone while Legacy/Flex hide', async () => {
+      vi.spyOn(client, 'apiFetch').mockImplementation((url: string) => {
+        if (url === '/auth/me') return Promise.resolve({ id: '1', email: 'a@b.com', roles: ['admin'], permissions: ['portfolio_upload:legacy', 'portfolio_upload:flex'] });
+        if (url === '/portfolios') return Promise.resolve({ portfolios: [] });
+        return Promise.resolve({});
+      });
+      renderShell();
+
+      await userEvent.click(await screen.findByRole('button', { name: 'All Portfolio' }));
+      expect(screen.getByTestId('portfolio-subtab-all')).not.toHaveClass('hidden');
+      expect(screen.getByTestId('portfolio-subtab-legacy')).toHaveClass('hidden');
+      expect(screen.getByTestId('portfolio-subtab-flex')).toHaveClass('hidden');
+
+      // Switching away keeps it mounted (state survives), just hidden.
+      await userEvent.click(screen.getByRole('button', { name: 'Legacy' }));
+      expect(screen.getByTestId('portfolio-subtab-all')).toHaveClass('hidden');
+      expect(screen.getByTestId('portfolio-subtab-legacy')).not.toHaveClass('hidden');
+    });
+
+    test('"All Portfolio" is not mounted at all until first selected (no request fires on login)', async () => {
+      const spy = vi.spyOn(client, 'apiFetch').mockImplementation((url: string) => {
+        if (url === '/auth/me') return Promise.resolve({ id: '1', email: 'a@b.com', roles: ['user'], permissions: ['portfolio_upload:legacy'] });
+        if (url === '/portfolios') return Promise.resolve({ portfolios: [] });
+        return Promise.resolve({});
+      });
+      renderShell();
+
+      await screen.findByRole('button', { name: 'All Portfolio' });
+      expect(screen.queryByTestId('portfolio-subtab-all')).not.toBeInTheDocument();
+      expect(spy.mock.calls.some(([u]) => String(u).startsWith('/portfolios/consolidated'))).toBe(false);
+    });
+
     test('a Flex-created portfolio never appears in the Legacy sub-tab\'s selector', async () => {
       vi.spyOn(client, 'apiFetch').mockImplementation((url: string) => {
         if (url === '/auth/me') return Promise.resolve({ id: '1', email: 'a@b.com', roles: ['admin'], permissions: ['portfolio_upload:legacy', 'portfolio_upload:flex'] });
@@ -244,7 +276,7 @@ describe('TabShell', () => {
       expect(within(screen.getByTestId('portfolio-subtab-flex')).getByTestId('flex-portfolio-pill-2')).toHaveTextContent('Flex Portfolio');
     });
 
-    test('with only portfolio_upload:legacy, no nav renders and only the Legacy sub-panel is mounted', async () => {
+    test('with only portfolio_upload:legacy, the nav shows Legacy + All Portfolio (no Flex) and only the Legacy sub-panel is mounted', async () => {
       vi.spyOn(client, 'apiFetch').mockImplementation((url: string) => {
         if (url === '/auth/me') return Promise.resolve({ id: '1', email: 'a@b.com', roles: ['user'], permissions: ['portfolio_upload:legacy'] });
         if (url === '/portfolios') return Promise.resolve({ portfolios: [] });
@@ -253,11 +285,15 @@ describe('TabShell', () => {
       renderShell();
 
       await screen.findByTestId('portfolio-subtab-legacy');
-      expect(screen.queryByRole('button', { name: 'Legacy' })).not.toBeInTheDocument();
+      // findBy, not getBy: the legacy panel also renders as the no-session fallback before
+      // permissions resolve, so the nav buttons may not exist yet at this point.
+      expect(await screen.findByRole('button', { name: 'Legacy' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'All Portfolio' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Flex' })).not.toBeInTheDocument();
       expect(screen.queryByTestId('portfolio-subtab-flex')).not.toBeInTheDocument();
     });
 
-    test('with only portfolio_upload:flex, no nav renders and only the Flex sub-panel is mounted', async () => {
+    test('with only portfolio_upload:flex, the nav shows Flex + All Portfolio (no Legacy) and only the Flex sub-panel is mounted', async () => {
       vi.spyOn(client, 'apiFetch').mockImplementation((url: string) => {
         if (url === '/auth/me') return Promise.resolve({ id: '1', email: 'a@b.com', roles: ['user'], permissions: ['portfolio_upload:flex'] });
         if (url === '/portfolios') return Promise.resolve({ portfolios: [] });
@@ -268,6 +304,8 @@ describe('TabShell', () => {
       renderShell();
 
       await screen.findByTestId('portfolio-subtab-flex');
+      expect(screen.getByRole('button', { name: 'Flex' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'All Portfolio' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Legacy' })).not.toBeInTheDocument();
       expect(screen.queryByTestId('portfolio-subtab-legacy')).not.toBeInTheDocument();
     });
@@ -290,6 +328,9 @@ describe('TabShell', () => {
 
       await screen.findByTestId('portfolio-subtab-legacy');
       expect(screen.queryByTestId('portfolio-subtab-flex')).not.toBeInTheDocument();
+      // No portfolio_upload permission of either kind -> no All Portfolio sub-tab either.
+      expect(screen.queryByRole('button', { name: 'All Portfolio' })).not.toBeInTheDocument();
+      expect(screen.queryByTestId('portfolio-subtab-all')).not.toBeInTheDocument();
 
       await userEvent.click(await screen.findByRole('button', { name: 'Fidelity' }));
       await screen.findByText('Holdings');

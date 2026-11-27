@@ -45,6 +45,15 @@ export interface PortfolioHolding {
   // GET /portfolios/:id, surviving a portfolio switch or a page reload.
   todayChangeDollar: number | null;
   todayChangePercent: number | null;
+  // Only present on the "All Portfolio" consolidated view's merged rows: which portfolios hold
+  // this symbol, and how many shares in each. Absent on every single-portfolio response.
+  heldIn?: HeldInEntry[];
+}
+
+export interface HeldInEntry {
+  portfolioId: string;
+  portfolioName: string;
+  quantity: number;
 }
 
 export interface PortfolioDetail extends PortfolioSummary {
@@ -231,6 +240,56 @@ export function usePreviewImport(portfolioId: string) {
       method: 'POST',
       body: JSON.stringify({ ...input, dryRun: true }),
     }),
+  });
+}
+
+// "All Portfolio" consolidated view (2026-11-27) - a read-only, computed merge of the caller's own
+// Active portfolios. Mirrors backend/src/services/portfolio.service.ts's ConsolidatedPortfolioDetail.
+export interface PossibleDuplicate {
+  portfolioIds: [string, string];
+  portfolioNames: [string, string];
+  matchingSymbols: number;
+  ofSymbols: number;
+}
+
+export interface ConsolidatedPortfolioDetail extends PortfolioDetail {
+  includedPortfolios: { id: string; name: string }[];
+  possibleDuplicates: PossibleDuplicate[];
+}
+
+export interface ConsolidatedRefreshResponse {
+  performanceHistory: Record<string, PerformanceBar[]>;
+  refreshedCount: number;
+  failedCount: number;
+}
+
+// `ids` null = the portfolio list hasn't loaded yet (query stays disabled). The ids are sorted so
+// ticking the same set in a different order reuses the same cache entry. Key sits under
+// ['portfolios', ...] on purpose, so every existing invalidation of ['portfolios'] (import,
+// refresh, rename, soft-delete) refreshes this view too.
+export function useConsolidatedPortfolio(ids: string[] | null) {
+  const sorted = ids ? [...ids].sort() : null;
+  return useQuery({
+    queryKey: ['portfolios', 'consolidated', sorted?.join(',') ?? null],
+    queryFn: () =>
+      apiFetch<{ portfolio: ConsolidatedPortfolioDetail }>(`/portfolios/consolidated?ids=${encodeURIComponent((sorted ?? []).join(','))}`)
+        .then((r) => r.portfolio),
+    // An empty selection has nothing to merge - skip the round trip (the page shows its own hint).
+    enabled: sorted !== null && sorted.length > 0,
+  });
+}
+
+export function useRefreshConsolidatedPrices(ids: string[]) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<ConsolidatedRefreshResponse>('/portfolios/consolidated/refresh-prices', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      }),
+    // Prices changed inside every refreshed portfolio, so invalidate the whole ['portfolios'] tree,
+    // not just the consolidated entry.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['portfolios'] }),
   });
 }
 

@@ -434,3 +434,48 @@ export async function refreshPrices(req: Request, res: Response, next: NextFunct
     next(err);
   }
 }
+
+// --- "All Portfolio" consolidated view (2026-11-27) -------------------------------------------
+
+// `ids` selects which of the caller's own portfolios to include. Absent = all Active ones; present
+// (even empty) = exactly those. Anything that isn't a plain integer id is dropped here - the
+// service additionally intersects with what the caller actually owns, so this is only about not
+// feeding junk into the int8[] cast.
+function parseIncludedIds(raw: unknown): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const parts = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [];
+  return parts.map((p) => String(p).trim()).filter((p) => /^\d+$/.test(p));
+}
+
+export async function getConsolidated(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const portfolio = await portfolioService.getConsolidatedPortfolio(getUserId(req), parseIncludedIds(req.query.ids));
+    res.json({ portfolio });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function refreshConsolidatedPrices(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = getUserId(req);
+    const result = await portfolioService.refreshConsolidatedPrices(userId, parseIncludedIds(req.body?.ids));
+    usageTracking.logUsage(userId, 'portfolio_refresh', { fmp_quote: result.fmpQuoteCallCount, fmp_historical: result.fmpHistoricalCallCount })
+      .catch((e) => console.error('usage log failed', e));
+    res.json({
+      performanceHistory: result.performanceHistory,
+      refreshedCount: result.refreshedCount,
+      failedCount: result.failedCount,
+    });
+  } catch (err) {
+    if (err instanceof portfolioService.PortfolioNotFoundError) {
+      res.status(404).json({ error: err.message });
+      return;
+    }
+    if (err instanceof userSubscription.MissingUserApiKeyError) {
+      res.status(503).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+}

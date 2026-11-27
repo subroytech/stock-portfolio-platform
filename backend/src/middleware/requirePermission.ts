@@ -28,3 +28,30 @@ export default function requirePermission(permissionKey: string) {
     next();
   };
 }
+
+// Same check, but passes when the caller holds ANY of the given permissions. Used by the "All
+// Portfolio" consolidated view, which is open to anyone who can use either Portfolio Upload path
+// (Legacy or Flex) without introducing a permission of its own.
+export function requireAnyPermission(...permissionKeys: string[]) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+
+    const { rows } = await pool.query(
+      `SELECT 1 FROM users_roles ur
+       JOIN m_role_permissions rp ON ur.role_id = rp.role_id
+       WHERE ur.user_id = $1 AND rp.permission_key = ANY($2::text[])
+       LIMIT 1`,
+      [req.user.id, permissionKeys],
+    );
+
+    if (!rows[0]) {
+      res.status(403).json({ error: 'You do not have permission to perform this action.' });
+      return;
+    }
+
+    next();
+  };
+}

@@ -474,3 +474,90 @@ describe('POST /portfolios/:id/refresh-prices', () => {
     expect(mockGetQuotes).not.toHaveBeenCalled();
   });
 });
+
+describe('GET /portfolios/consolidated ("All Portfolio" view)', () => {
+  const PORTFOLIO = { id: '1', name: 'Fidelity', broker: null, created_at: 't1', updated_at: 't1', upload_template_id: null, flex_template_status: null, status: 'Active' };
+  const HOLDING = {
+    portfolio_id: '1', id: 'h1', symbol: 'AAPL', name: 'Apple', quantity: '10', purchase_price: '100', current_price: '150',
+    sector: 'Tech', purchase_date: null, cost_basis: '1000', current_value: '1500', gain_loss: '500', return_pct: '50',
+    allocation_pct: null, price_updated_at: '2026-11-20T10:00:00Z', today_change_dollar: null, today_change_percent: null,
+  };
+
+  test('403 when the caller holds neither portfolio_upload:legacy nor :flex', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] }); // requireAnyPermission
+    const res = await request(app).get('/portfolios/consolidated').set('Cookie', authCookie);
+    expect(res.status).toBe(403);
+  });
+
+  test('200 with the merged view - and "consolidated" is never captured by /:id', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] }) // requireAnyPermission
+      .mockResolvedValueOnce({ rows: [PORTFOLIO] })          // listPortfolios
+      .mockResolvedValueOnce({ rows: [HOLDING] })            // holdings
+      .mockResolvedValueOnce({ rows: [{ amount: '250' }] })  // cash
+      .mockResolvedValueOnce({ rows: [] });                  // cached history
+    const res = await request(app).get('/portfolios/consolidated').set('Cookie', authCookie);
+    expect(res.status).toBe(200);
+    expect(res.body.portfolio.id).toBe('consolidated');
+    expect(res.body.portfolio.holdings[0]).toMatchObject({ symbol: 'AAPL', quantity: 10, currentValue: 1500 });
+    expect(res.body.portfolio.cashAmount).toBe(250);
+    expect(res.body.portfolio.totalPortfolioValue).toBe(1750);
+  });
+
+  test('the ids query param narrows the included portfolios, and junk ids are dropped', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })
+      .mockResolvedValueOnce({ rows: [PORTFOLIO, { ...PORTFOLIO, id: '2', name: 'Other' }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+    const res = await request(app).get('/portfolios/consolidated?ids=2,abc,%27%3B--').set('Cookie', authCookie);
+    expect(res.status).toBe(200);
+    expect(res.body.portfolio.includedPortfolios.map((p: { id: string }) => p.id)).toEqual(['2']);
+  });
+});
+
+describe('POST /portfolios/consolidated/refresh-prices', () => {
+  const PORTFOLIO = { id: '1', name: 'Fidelity', broker: null, created_at: 't1', updated_at: 't1', upload_template_id: null, flex_template_status: null, status: 'Active' };
+  const HOLDING_ROW = {
+    id: 'h1', symbol: 'AAPL', name: 'Apple', quantity: '10', purchase_price: '100', current_price: '100',
+    sector: 'Tech', purchase_date: null, cost_basis: '1000', current_value: '1000', gain_loss: '0',
+    return_pct: '0', allocation_pct: null, price_updated_at: null, today_change_dollar: null, today_change_percent: null,
+  };
+  function routeQueries() {
+    mockQuery.mockImplementation((sql: string, params: unknown[]) => {
+      if (sql.includes('FROM users_roles ur')) return Promise.resolve({ rows: [{ '?column?': 1 }] });
+      if (sql.includes('FROM tx_portfolios WHERE user_id')) return Promise.resolve({ rows: [PORTFOLIO] });
+      if (sql.includes('SELECT id FROM tx_portfolios')) return Promise.resolve({ rows: [{ id: params[0] }] });
+      if (sql.includes('FROM tx_holdings h')) return Promise.resolve({ rows: [HOLDING_ROW] });
+      if (sql.includes('UPDATE tx_holdings')) return Promise.resolve({ rows: [{ price_updated_at: '2026-11-27T00:00:00Z' }] });
+      return Promise.resolve({ rows: [] });
+    });
+  }
+
+  test('403 without portfolio_upload:legacy or :flex', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    const res = await request(app).post('/portfolios/consolidated/refresh-prices').set('Cookie', authCookie).send({});
+    expect(res.status).toBe(403);
+  });
+
+  test('200, and logs ONE usage event with the summed real call counts', async () => {
+    routeQueries();
+    mockGetQuotes.mockResolvedValue({ quotes: { AAPL: { price: 150, changeDollar: 5, changePercent: 3, name: 'Apple' } }, realCalls: 1 });
+    mockGetHistorical.mockResolvedValue({ bars: [{ date: '2026-11-20', close: 149, low: 148 }], realCalls: 1 });
+
+    const res = await request(app).post('/portfolios/consolidated/refresh-prices').set('Cookie', authCookie).send({});
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ refreshedCount: 1, failedCount: 0 });
+    expect(res.body.performanceHistory.AAPL).toEqual([{ date: '2026-11-20', close: 149, low: 148 }]);
+    expect(mockLogUsage).toHaveBeenCalledTimes(1);
+    expect(mockLogUsage).toHaveBeenCalledWith('user-1', 'portfolio_refresh', { fmp_quote: 1, fmp_historical: 1 });
+  });
+
+  test('503 when the caller has no FMP key on file', async () => {
+    mockGetDecryptedKey.mockRejectedValue(new userSubscription.MissingUserApiKeyError('No fmp API key on file.'));
+    routeQueries();
+    const res = await request(app).post('/portfolios/consolidated/refresh-prices').set('Cookie', authCookie).send({});
+    expect(res.status).toBe(503);
+    expect(mockLogUsage).not.toHaveBeenCalled();
+  });
+});

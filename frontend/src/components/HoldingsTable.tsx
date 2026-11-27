@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
-import type { PortfolioHolding } from '../api/portfolios';
+import type { HeldInEntry, PortfolioHolding } from '../api/portfolios';
 import { formatCurrency, formatNumber, formatPercent, formatPrice, gainLossColorClass } from '../lib/format';
 import TransactionHistoryTable from './TransactionHistoryTable';
 
 interface HoldingsTableProps {
   holdings: PortfolioHolding[];
-  portfolioId: string;
+  // Omitted by the "All Portfolio" consolidated view, which has no single portfolio to load
+  // Transaction History for - the History tab is hidden entirely when this is absent.
+  portfolioId?: string;
   onSymbolClick?: (symbol: string) => void;
 }
 
@@ -35,6 +37,15 @@ function isMajorHolding(h: { allocationPct: number | null; currentValue: number 
   return h.allocationPct == null || h.allocationPct > MAJOR_THRESHOLD_PCT || h.currentValue >= MAJOR_THRESHOLD_VALUE;
 }
 
+// "Held in" cell for the consolidated view: the portfolio's own name when only one holds the symbol,
+// otherwise a count - the full breakdown (with share counts) is in the tooltip.
+function heldInLabel(heldIn: HeldInEntry[]): string {
+  return heldIn.length === 1 ? heldIn[0].portfolioName : `${heldIn.length} portfolios`;
+}
+function heldInTitle(heldIn: HeldInEntry[]): string {
+  return heldIn.map((x) => `${x.portfolioName}: ${formatNumber(x.quantity)} sh`).join('\n');
+}
+
 const COLUMNS: { key: SortKey; label: string; align?: 'right' }[] = [
   { key: 'symbol', label: 'Symbol' },
   { key: 'name', label: 'Name' },
@@ -62,6 +73,8 @@ export default function HoldingsTable({ holdings, portfolioId, onSymbolClick }: 
   const [sortKey, setSortKey] = useState<SortKey | null>('currentValue');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [sizeTab, setSizeTab] = useState<SizeTab>('major');
+  // Only the consolidated view's merged rows carry heldIn - every single-portfolio table is unchanged.
+  const showHeldIn = holdings.some((h) => h.heldIn && h.heldIn.length > 0);
 
   const majorHoldings = useMemo(
     () => holdings.filter(isMajorHolding),
@@ -128,6 +141,7 @@ export default function HoldingsTable({ holdings, portfolioId, onSymbolClick }: 
         >
           MINOR ({formatCurrency(minorValue)}) in #{minorHoldings.length} Stocks
         </button>
+        {portfolioId && (
         <button
           type="button"
           onClick={() => setSizeTab('history')}
@@ -136,9 +150,10 @@ export default function HoldingsTable({ holdings, portfolioId, onSymbolClick }: 
         >
           TRANSACTION HISTORY
         </button>
+        )}
       </div>
 
-      {sizeTab === 'history' ? (
+      {sizeTab === 'history' && portfolioId ? (
         <TransactionHistoryTable portfolioId={portfolioId} />
       ) : holdings.length === 0 ? (
         <p className="text-sm text-text-secondary">No holdings yet — import a CSV to get started.</p>
@@ -172,6 +187,9 @@ export default function HoldingsTable({ holdings, portfolioId, onSymbolClick }: 
               <div className="flex justify-between"><dt>Avg cost</dt><dd>{formatPrice(h.purchasePrice)}</dd></div>
               <div className="flex justify-between"><dt>Price</dt><dd>{formatPrice(h.currentPrice)}</dd></div>
               <div className="flex justify-between"><dt>Alloc</dt><dd>{h.allocationPct != null ? `${h.allocationPct.toFixed(2)}%` : '—'}</dd></div>
+              {showHeldIn && h.heldIn && (
+                <div className="col-span-2 flex justify-between"><dt>Held in</dt><dd title={heldInTitle(h.heldIn)}>{heldInLabel(h.heldIn)}</dd></div>
+              )}
             </dl>
           </div>
         ))}
@@ -196,6 +214,7 @@ export default function HoldingsTable({ holdings, portfolioId, onSymbolClick }: 
                   </button>
                 </th>
               ))}
+              {showHeldIn && <th className="whitespace-nowrap px-3 py-2 font-medium">Held in</th>}
             </tr>
           </thead>
           <tbody>
@@ -211,6 +230,11 @@ export default function HoldingsTable({ holdings, portfolioId, onSymbolClick }: 
                 <td className={`whitespace-nowrap px-3 py-2 text-right ${gainLossColorClass(h.gainLoss)}`}>{formatCurrency(h.gainLoss)}</td>
                 <td className={`whitespace-nowrap px-3 py-2 text-right ${gainLossColorClass(h.returnPct)}`}>{formatPercent(h.returnPct)}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-right">{h.allocationPct != null ? `${h.allocationPct.toFixed(2)}%` : '—'}</td>
+                {showHeldIn && (
+                  <td className="whitespace-nowrap px-3 py-2 text-text-secondary" title={h.heldIn ? heldInTitle(h.heldIn) : undefined}>
+                    {h.heldIn ? heldInLabel(h.heldIn) : '—'}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

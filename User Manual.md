@@ -693,6 +693,17 @@ layer above uses, each with a required example phrasing shown to end users via t
 ### Transaction History tab
 - Opens sorted by **Date, newest first**, then **Value, largest first** within the same date. You can change either sort level from the drop-down menus.
 
+### All Portfolio — one combined view (2026-11)
+- The Portfolio tab has a third button, **All Portfolio**, next to Legacy and Flex. Anyone who can use Legacy or Flex sees it. It needs no separate permission.
+- It shows one read-only view of all your Active portfolios, Legacy and Flex together. Nothing is saved: the view is worked out fresh each time you open it. You can't import, rename, or delete from here, and there is no Transaction History tab.
+- **Which portfolios are included:** there is a tick-box for each portfolio, all ticked by default. Untick one and every number, chart, and table updates. The line "3 of 4 portfolios included" shows what you are looking at. Your choice is remembered in this browser only. A portfolio you create later starts ticked.
+- **How stocks are combined:** a stock held in several portfolios becomes one row. Quantity and cost are added together, and the average cost is weighted by cost. Each stock is priced once, using its most recently refreshed price, so the same stock never shows two prices. Allocation is worked out against the combined total, and cash from all included portfolios is added into one Cash figure.
+- **Held in column:** shows the portfolio's name when only one holds the stock, or "3 portfolios" when several do. Hover to see how many shares each one holds.
+- **Major and Minor** use the same rule as everywhere else (above 2.5% allocation, or $5,000 or more) but measured against the combined total.
+- **Prices as of:** shows the oldest price refresh among the included portfolios, so it never claims to be fresher than it is.
+- **Refresh Prices:** refreshes every included portfolio in one click, then redisplays. A stock held in several portfolios is fetched once. After the market closes, prices already fetched that day are reused, so a repeat click costs nothing extra. If one portfolio fails to refresh, the others still do, and a note says how many failed.
+- **Possible duplicate warning:** if two included portfolios hold the same stocks in identical quantities (at least 80% of the smaller one's symbols), a yellow warning names them. It is only a guess. If they are the same account uploaded twice, untick one so it isn't counted twice. Nothing is blocked.
+
 ### Deleting your own portfolio (Soft-Delete)
 - On the Legacy Dashboard, click the pencil next to a portfolio name. The rename form shows **Save**, **Cancel**, and a **trash icon**.
 - The Flex page's portfolio buttons have the same pencil and trash icons.

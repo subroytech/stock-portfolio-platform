@@ -11,6 +11,8 @@ import { ParseResult } from './parser.service';
 import { parseFlexCsv, ColumnMapping, CashConfig, assertWithinTemplateSampleLimit } from './flexParser.service';
 import * as portfolioTemplateService from './portfolioTemplate.service';
 import * as flexQuota from './flexQuota.service';
+import { mergeHoldings, findPossibleDuplicates } from './portfolioConsolidation';
+import type { ConsolidatedHolding, ConsolidationInputRow, PossibleDuplicate } from './portfolioConsolidation';
 
 // Matches an already-pair-formatted symbol (BTCUSD, BTC-USD, a USDT pair) -
 // shared by isPerfSkipped below and toFmpQuoteSymbol, so a symbol that's
@@ -1181,5 +1183,132 @@ export async function refreshPrices(userId: string, portfolioId: string): Promis
   return {
     holdings: results, performanceHistory,
     fmpQuoteCallCount: quotesResult.realCalls, fmpHistoricalCallCount: historyRealCalls,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// "All Portfolio" consolidated view (Portfolio tab's third sub-tab, 2026-11-27). A computed,
+// read-only merge of the caller's own Active portfolios - nothing here is stored. The merge math
+// itself lives in portfolioConsolidation.ts (pure, unit-tested); this section is the DB glue.
+// ---------------------------------------------------------------------------------------------
+
+export interface ConsolidatedPortfolioDetail extends Omit<PortfolioDetail, 'holdings'> {
+  holdings: ConsolidatedHolding[];
+  includedPortfolios: { id: string; name: string }[];
+  possibleDuplicates: PossibleDuplicate[];
+}
+
+// The caller's Active portfolios, optionally narrowed to `ids`. `ids` is only ever INTERSECTED with
+// what the caller owns - a client can never pull in someone else's portfolio by guessing an id.
+async function resolveIncludedPortfolios(userId: string, ids?: string[]): Promise<PortfolioSummary[]> {
+  const all = await listPortfolios(userId);
+  if (!ids) return all;
+  const wanted = new Set(ids);
+  return all.filter((p) => wanted.has(p.id));
+}
+
+export async function getConsolidatedPortfolio(userId: string, ids?: string[]): Promise<ConsolidatedPortfolioDetail> {
+  const included = await resolveIncludedPortfolios(userId, ids);
+  const includedIds = included.map((p) => p.id);
+  const now = new Date().toISOString();
+
+  const empty: ConsolidatedPortfolioDetail = {
+    id: 'consolidated', name: 'All Portfolio', broker: null, createdAt: now, updatedAt: now,
+    uploadTemplateId: null, flexTemplateStatus: null, status: 'Active',
+    cashAmount: 0, holdings: [], totalHoldingsValue: 0, totalCostBasis: 0, totalGainLoss: 0,
+    totalPortfolioValue: 0, performanceHistory: {},
+    includedPortfolios: included.map((p) => ({ id: p.id, name: p.name })),
+    possibleDuplicates: [],
+  };
+  if (includedIds.length === 0) return empty;
+
+  // Same live m_tickers sector join as getPortfolio() - see the NULLIF(..., 'Unknown') note there.
+  const { rows: holdingRows } = await pool.query<HoldingRow & { portfolio_id: string }>(
+    `SELECT h.portfolio_id, h.id, h.symbol, h.name, h.quantity, h.purchase_price, h.current_price,
+            COALESCE(NULLIF(t.sector, 'Unknown'), h.sector) AS sector,
+            h.purchase_date, h.cost_basis, h.current_value, h.gain_loss, h.return_pct,
+            h.allocation_pct, h.price_updated_at, h.today_change_dollar, h.today_change_percent
+     FROM tx_holdings h
+     LEFT JOIN m_tickers t ON t.symbol = h.symbol
+     WHERE h.portfolio_id = ANY($1::int8[])`,
+    [includedIds],
+  );
+  const { rows: cashRows } = await pool.query<{ amount: string }>(
+    'SELECT amount FROM tx_cash_positions WHERE portfolio_id = ANY($1::int8[])',
+    [includedIds],
+  );
+
+  const nameById = new Map(included.map((p) => [p.id, p.name]));
+  const inputRows: ConsolidationInputRow[] = holdingRows.map((r) => ({
+    portfolioId: r.portfolio_id,
+    portfolioName: nameById.get(r.portfolio_id) ?? '',
+    symbol: r.symbol,
+    name: r.name,
+    sector: r.sector,
+    quantity: parseFloat(r.quantity),
+    purchasePrice: parseFloat(r.purchase_price),
+    currentPrice: parseFloat(r.current_price),
+    costBasis: parseFloat(r.cost_basis),
+    purchaseDate: r.purchase_date,
+    priceUpdatedAt: r.price_updated_at,
+    todayChangeDollar: r.today_change_dollar == null ? null : parseFloat(r.today_change_dollar),
+    todayChangePercent: r.today_change_percent == null ? null : parseFloat(r.today_change_percent),
+  }));
+
+  const holdings = mergeHoldings(inputRows);
+  const cashAmount = cashRows.reduce((s, r) => s + parseFloat(r.amount), 0);
+  const totalHoldingsValue = holdings.reduce((s, h) => s + h.currentValue, 0);
+  const totalCostBasis = holdings.reduce((s, h) => s + h.costBasis, 0);
+  const performanceHistory = await loadCachedPerformanceHistory(holdings);
+
+  return {
+    ...empty,
+    cashAmount,
+    holdings,
+    totalHoldingsValue,
+    totalCostBasis,
+    totalGainLoss: totalHoldingsValue - totalCostBasis,
+    totalPortfolioValue: totalHoldingsValue + cashAmount,
+    performanceHistory,
+    possibleDuplicates: findPossibleDuplicates(included, inputRows),
+  };
+}
+
+export interface ConsolidatedRefreshResult {
+  performanceHistory: Record<string, HistoricalBar[]>;
+  fmpQuoteCallCount: number;
+  fmpHistoricalCallCount: number;
+  refreshedCount: number;
+  failedCount: number;
+}
+
+// Refreshes every included portfolio via the existing refreshPrices(), in PARALLEL on purpose: the
+// shared FMP cache (fmpDailyCache.getOrFetch) coalesces concurrent fetches for the same symbol, so
+// a symbol held in three portfolios costs one real call, not three. After the close, cached quotes
+// are reused outright. A portfolio that fails (e.g. FMP error) doesn't sink the others; if EVERY
+// portfolio fails the first error is rethrown so the controller can map it (503 for a missing key).
+export async function refreshConsolidatedPrices(userId: string, ids?: string[]): Promise<ConsolidatedRefreshResult> {
+  const included = await resolveIncludedPortfolios(userId, ids);
+  if (included.length === 0) {
+    return { performanceHistory: {}, fmpQuoteCallCount: 0, fmpHistoricalCallCount: 0, refreshedCount: 0, failedCount: 0 };
+  }
+
+  const settled = await Promise.allSettled(included.map((p) => refreshPrices(userId, p.id)));
+  const fulfilled = settled.filter((s): s is PromiseFulfilledResult<RefreshPricesResult> => s.status === 'fulfilled');
+  const rejected = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected');
+  if (fulfilled.length === 0 && rejected.length > 0) throw rejected[0].reason;
+
+  const performanceHistory: Record<string, HistoricalBar[]> = {};
+  for (const f of fulfilled) {
+    for (const [symbol, bars] of Object.entries(f.value.performanceHistory)) {
+      if (!performanceHistory[symbol]) performanceHistory[symbol] = bars;
+    }
+  }
+  return {
+    performanceHistory,
+    fmpQuoteCallCount: fulfilled.reduce((s, f) => s + f.value.fmpQuoteCallCount, 0),
+    fmpHistoricalCallCount: fulfilled.reduce((s, f) => s + f.value.fmpHistoricalCallCount, 0),
+    refreshedCount: fulfilled.length,
+    failedCount: rejected.length,
   };
 }

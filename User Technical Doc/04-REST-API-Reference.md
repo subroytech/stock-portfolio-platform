@@ -242,6 +242,28 @@ The only route file with any public (non-`requireAuth`) routes.
 - Notes: `404` portfolio not found; `503` no FMP key on file (own or fallback). Logs real
   FMP-call counts (fire-and-forget) for Usage Audit.
 
+**`GET /portfolios/consolidated`** — Gate: requireAuth + `requireAnyPermission('portfolio_upload:legacy', 'portfolio_upload:flex')`
+- "All Portfolio" view: a read-only, computed merge of the caller's own Active portfolios.
+  Registered before `/:id` so `consolidated` is never read as an id.
+- Request: query `ids` (comma-separated portfolio ids; omitted = all Active, present = exactly
+  those; non-numeric entries dropped; ids are only ever intersected with the caller's own
+  portfolios).
+- Response: `{ portfolio }` in the same shape as `GET /portfolios/:id` (`id: "consolidated"`),
+  plus per-holding `heldIn: [{ portfolioId, portfolioName, quantity }]`, `includedPortfolios`,
+  and `possibleDuplicates: [{ portfolioIds, portfolioNames, matchingSymbols, ofSymbols }]`.
+  Quantity and cost are summed, average cost is cost-weighted, each symbol is priced once from
+  its freshest row, allocation is recomputed over the merged total, `priceUpdatedAt` is the
+  oldest contributing refresh, and cash is summed.
+- Notes: `403` without either permission. Never calls FMP.
+
+**`POST /portfolios/consolidated/refresh-prices`** — Gate: requireAuth + `requireAnyPermission('portfolio_upload:legacy', 'portfolio_upload:flex')`
+- Request: body `ids` (string[], optional, same semantics as above)
+- Response: `{ performanceHistory, refreshedCount, failedCount }`
+- Notes: runs the existing per-portfolio refresh for every included portfolio in parallel, so
+  the shared FMP cache coalesces a symbol held in several portfolios into one real call.
+  `503` when every portfolio fails for lack of an FMP key; a partial failure is reported in
+  `failedCount`. Logs one `portfolio_refresh` usage event with the summed real call counts.
+
 ---
 
 ### 3a. Portfolio lifecycle and Portfolio Admin (2026-11-14, migrations 072–074)

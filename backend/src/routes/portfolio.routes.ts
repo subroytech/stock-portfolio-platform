@@ -1,6 +1,6 @@
 import express from 'express';
 import * as portfolioController from '../controllers/portfolio.controller';
-import requirePermission from '../middleware/requirePermission';
+import requirePermission, { requireAnyPermission } from '../middleware/requirePermission';
 
 const router = express.Router();
 
@@ -10,6 +10,12 @@ router.post('/', portfolioController.create);
 // Portfolio Upload - Flex (CLAUDE.md's "Portfolio Upload - Flex" section) - registered before
 // /:id so "flex" is never captured as an :id.
 router.post('/flex', requirePermission('portfolio_upload:flex'), portfolioController.createFlex);
+
+// "All Portfolio" consolidated view (read-only merge of the caller's own Active portfolios) - open to
+// anyone who can use either Portfolio Upload path, no permission of its own. Registered before /:id
+// so "consolidated" is never captured as an :id.
+router.get('/consolidated', requireAnyPermission('portfolio_upload:legacy', 'portfolio_upload:flex'), portfolioController.getConsolidated);
+router.post('/consolidated/refresh-prices', requireAnyPermission('portfolio_upload:legacy', 'portfolio_upload:flex'), portfolioController.refreshConsolidatedPrices);
 
 router.get('/:id', portfolioController.getOne);
 // Transaction History tab (Holdings table, next to Major/Minor) - no extra permission, same

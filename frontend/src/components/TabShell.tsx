@@ -11,6 +11,7 @@ import RateLimitIndicator from './RateLimitIndicator';
 import RateLimitBlockedToast from './RateLimitBlockedToast';
 import DashboardPage from '../pages/DashboardPage';
 import FlexPortfolioPage from '../pages/FlexPortfolioPage';
+import AllPortfoliosPage from '../pages/AllPortfoliosPage';
 import MomentumPage from '../pages/MomentumPage';
 import ContrarianFinderPage from '../pages/ContrarianFinderPage';
 import LongTermAnalysisPage from '../pages/LongTermAnalysisPage';
@@ -78,8 +79,23 @@ export default function TabShell() {
   // precedent ContrarianFinderPage follows for a session lacking contrarian_finder:scan.
   const canLegacy = session?.permissions?.includes('portfolio_upload:legacy') ?? false;
   const canFlex = session?.permissions?.includes('portfolio_upload:flex') ?? false;
-  const [portfolioSubTab, setPortfolioSubTab] = useState<'legacy' | 'flex'>('legacy');
-  const effectivePortfolioSubTab = canLegacy && canFlex ? portfolioSubTab : (canFlex && !canLegacy ? 'flex' : 'legacy');
+  // "All Portfolio" (2026-11-27) - a third, read-only sub-tab merging every Active portfolio the
+  // user owns. No permission of its own: anyone who can use either upload path gets it.
+  const canAllPortfolio = canLegacy || canFlex;
+  const [portfolioSubTab, setPortfolioSubTab] = useState<'legacy' | 'flex' | 'all'>('legacy');
+  // Mounted lazily on first selection (like the top-level tabs above) and then kept mounted, so
+  // its include/exclude choices and refresh state survive switching sub-tabs.
+  const [allPortfolioVisited, setAllPortfolioVisited] = useState(false);
+  function selectPortfolioSubTab(tab: 'legacy' | 'flex' | 'all') {
+    if (tab === 'all') setAllPortfolioVisited(true);
+    setPortfolioSubTab(tab);
+  }
+  const effectivePortfolioSubTab: 'legacy' | 'flex' | 'all' =
+    canAllPortfolio && portfolioSubTab === 'all'
+      ? 'all'
+      : canLegacy && canFlex
+        ? (portfolioSubTab === 'flex' ? 'flex' : 'legacy')
+        : (canFlex && !canLegacy ? 'flex' : 'legacy');
 
   // Stock Analysis tab - gated Function (migration 041), zero default grants. Hidden entirely
   // (not just disabled) from the nav when absent, same pattern as Admin/API Keys above - and
@@ -253,25 +269,39 @@ export default function TabShell() {
         {session && !isExemptFromRateLimit && <RateLimitBlockedToast />}
 
         <div data-testid="tab-panel-portfolio" className={location.pathname === '/' ? '' : 'hidden'}>
-          {canLegacy && canFlex && (
+          {canAllPortfolio && (
             <nav className="flex flex-wrap items-center gap-1 border-b border-border bg-bg-secondary px-4 py-2 sm:px-6">
+              {canLegacy && (
+                <button
+                  type="button"
+                  onClick={() => selectPortfolioSubTab('legacy')}
+                  className={`rounded-btn px-3 py-1 text-sm font-medium transition-colors ${
+                    effectivePortfolioSubTab === 'legacy' ? 'bg-accent text-white' : 'text-text-secondary hover:bg-bg-primary'
+                  }`}
+                >
+                  Legacy
+                </button>
+              )}
+              {canFlex && (
+                <button
+                  type="button"
+                  onClick={() => selectPortfolioSubTab('flex')}
+                  className={`rounded-btn px-3 py-1 text-sm font-medium transition-colors ${
+                    effectivePortfolioSubTab === 'flex' ? 'bg-accent text-white' : 'text-text-secondary hover:bg-bg-primary'
+                  }`}
+                >
+                  Flex
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setPortfolioSubTab('legacy')}
+                data-testid="portfolio-subtab-button-all"
+                onClick={() => selectPortfolioSubTab('all')}
                 className={`rounded-btn px-3 py-1 text-sm font-medium transition-colors ${
-                  effectivePortfolioSubTab === 'legacy' ? 'bg-accent text-white' : 'text-text-secondary hover:bg-bg-primary'
+                  effectivePortfolioSubTab === 'all' ? 'bg-accent text-white' : 'text-text-secondary hover:bg-bg-primary'
                 }`}
               >
-                Legacy
-              </button>
-              <button
-                type="button"
-                onClick={() => setPortfolioSubTab('flex')}
-                className={`rounded-btn px-3 py-1 text-sm font-medium transition-colors ${
-                  effectivePortfolioSubTab === 'flex' ? 'bg-accent text-white' : 'text-text-secondary hover:bg-bg-primary'
-                }`}
-              >
-                Flex
+                All Portfolio
               </button>
             </nav>
           )}
@@ -283,6 +313,11 @@ export default function TabShell() {
           {canFlex && (
             <div data-testid="portfolio-subtab-flex" className={effectivePortfolioSubTab === 'flex' ? '' : 'hidden'}>
               <FlexPortfolioPage />
+            </div>
+          )}
+          {canAllPortfolio && allPortfolioVisited && (
+            <div data-testid="portfolio-subtab-all" className={effectivePortfolioSubTab === 'all' ? '' : 'hidden'}>
+              <AllPortfoliosPage />
             </div>
           )}
         </div>
