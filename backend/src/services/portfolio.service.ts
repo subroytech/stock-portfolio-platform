@@ -11,6 +11,7 @@ import { ParseResult } from './parser.service';
 import { parseFlexCsv, ColumnMapping, CashConfig, assertWithinTemplateSampleLimit } from './flexParser.service';
 import * as portfolioTemplateService from './portfolioTemplate.service';
 import * as flexQuota from './flexQuota.service';
+import { getConfigInt } from './configProperty.service';
 import { mergeHoldings, findPossibleDuplicates } from './portfolioConsolidation';
 import type { ConsolidatedHolding, ConsolidationInputRow, PossibleDuplicate } from './portfolioConsolidation';
 
@@ -117,6 +118,9 @@ export interface PortfolioDetail extends PortfolioSummary {
   // views have data on page load. Reads only - a fresh FMP pull still happens only when the user
   // clicks Refresh Prices, which returns its own, newer performanceHistory.
   performanceHistory: Record<string, CachedPriceBar[]>;
+  // Admin-set (Config Properties) minimum position value for a stock to get a bar in the sector bar
+  // charts. 0 = show everything. Display-only: totals and the Holdings table are unaffected.
+  chartMinStockValue: number;
 }
 
 // Same 130-bar window refreshPrices() asks for, so both sources feed the same charts.
@@ -270,6 +274,7 @@ export async function getPortfolio(userId: string, portfolioId: string): Promise
   const totalHoldingsValue = holdings.reduce((s, h) => s + h.currentValue, 0);
   const totalCostBasis = holdings.reduce((s, h) => s + h.costBasis, 0);
   const performanceHistory = await loadCachedPerformanceHistory(holdingRows);
+  const chartMinStockValue = await getConfigInt('portfolio_chart_min_stock_value_individual', 0);
 
   return {
     ...mapPortfolioRow(portfolioRows[0]),
@@ -280,6 +285,7 @@ export async function getPortfolio(userId: string, portfolioId: string): Promise
     totalGainLoss: totalHoldingsValue - totalCostBasis,
     totalPortfolioValue: totalHoldingsValue + cashAmount,
     performanceHistory,
+    chartMinStockValue,
   };
 }
 
@@ -1216,7 +1222,7 @@ export async function getConsolidatedPortfolio(userId: string, ids?: string[]): 
     id: 'consolidated', name: 'All Portfolio', broker: null, createdAt: now, updatedAt: now,
     uploadTemplateId: null, flexTemplateStatus: null, status: 'Active',
     cashAmount: 0, holdings: [], totalHoldingsValue: 0, totalCostBasis: 0, totalGainLoss: 0,
-    totalPortfolioValue: 0, performanceHistory: {},
+    totalPortfolioValue: 0, performanceHistory: {}, chartMinStockValue: 0,
     includedPortfolios: included.map((p) => ({ id: p.id, name: p.name })),
     possibleDuplicates: [],
   };
@@ -1260,6 +1266,7 @@ export async function getConsolidatedPortfolio(userId: string, ids?: string[]): 
   const totalHoldingsValue = holdings.reduce((s, h) => s + h.currentValue, 0);
   const totalCostBasis = holdings.reduce((s, h) => s + h.costBasis, 0);
   const performanceHistory = await loadCachedPerformanceHistory(holdings);
+  const chartMinStockValue = await getConfigInt('portfolio_chart_min_stock_value_all', 0);
 
   return {
     ...empty,
@@ -1270,6 +1277,7 @@ export async function getConsolidatedPortfolio(userId: string, ids?: string[]): 
     totalGainLoss: totalHoldingsValue - totalCostBasis,
     totalPortfolioValue: totalHoldingsValue + cashAmount,
     performanceHistory,
+    chartMinStockValue,
     possibleDuplicates: findPossibleDuplicates(included, inputRows),
   };
 }

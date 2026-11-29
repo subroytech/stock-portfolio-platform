@@ -5,7 +5,7 @@ import type { PortfolioHolding, RefreshPricesResult } from '../api/portfolios';
 import { applyOutlierFilter, calcCustomReturn, calcTabReturn, fmtMmDd, PERIOD_TABS } from '../lib/performanceMath';
 import type { PerformanceBar } from '../lib/performanceMath';
 import { formatAsOf, formatCurrency } from '../lib/format';
-import { calcTrailingChange, fmtSignedDollarK, fmtSignedPercent, getNextSectors, getTopSectors, hasNextSectors, isMarketOpenEastern, TRAILING_WINDOWS } from '../lib/sectorBars';
+import { calcTrailingChange, fmtSignedDollarK, fmtSignedPercent, getNextSectors, getTopSectors, hasNextSectors, hiddenStocksNote, isBelowChartMin, isMarketOpenEastern, TRAILING_WINDOWS } from '../lib/sectorBars';
 import type { TrailingChange } from '../lib/sectorBars';
 import TopSectorBars from './TopSectorBars';
 import type { SectorBarChart } from './TopSectorBars';
@@ -16,6 +16,8 @@ interface PerformanceChartProps {
   refreshResult?: RefreshPricesResult;
   // Trailing history loaded with the portfolio from the shared daily cache (no FMP calls).
   cachedHistory?: Record<string, PerformanceBar[]>;
+  // Sector bar views only: stocks worth less than this get no bar (sector header totals still include them).
+  minStockValue?: number;
 }
 
 // Latest bar date across all symbols' history, for the "history through" caption.
@@ -46,6 +48,7 @@ function buildTop6Charts(
   format: 'dollar' | 'percent',
   days: number,
   page: 'top6' | 'next6' = 'top6',
+  minStockValue?: number,
 ): SectorBarChart[] {
   const marketOpen = isMarketOpenEastern();
   // 'next6' is sectors 7-12 (2026-11-16); 'top6' is the largest six.
@@ -53,6 +56,8 @@ function buildTop6Charts(
   return sectors.map((g) => {
     const changes = g.holdings.map((h) => calcTrailingChange(h, history[h.symbol], days, marketOpen));
     const data = changes.map((c) => (c ? (format === 'dollar' ? c.dollar : c.percent) : null));
+    // Header totals below use ALL changes; only the drawn bars skip stocks under the threshold.
+    const shownData = data.filter((_, i) => !isBelowChartMin(g.holdings[i], minStockValue));
 
     // Sector header: total $ change for the window, or the sector's aggregate % (total $ change
     // over total starting value). Green when up, red when down.
@@ -72,11 +77,11 @@ function buildTop6Charts(
     return {
       sector: g.sector,
       headerValue,
-      labels: g.holdings.map((h) => h.symbol),
+      labels: g.holdings.filter((h) => !isBelowChartMin(h, minStockValue)).map((h) => h.symbol),
       series: [{
         label: `${days}D`,
-        color: data.map((v) => ((v ?? 0) >= 0 ? GAIN_COLOR : LOSS_COLOR)),
-        data,
+        color: shownData.map((v) => ((v ?? 0) >= 0 ? GAIN_COLOR : LOSS_COLOR)),
+        data: shownData,
       }],
     };
   });
@@ -93,7 +98,7 @@ function buildTop6Charts(
 // a "click Refresh Prices" prompt in their place when it's absent.
 // The Top-6 Sectors view (a separate toggle next to Outlier/All) also needs
 // refreshResult for its trailing-window history.
-export default function PerformanceChart({ holdings, refreshResult, cachedHistory }: PerformanceChartProps) {
+export default function PerformanceChart({ holdings, refreshResult, cachedHistory, minStockValue }: PerformanceChartProps) {
   // Refresh Prices' own history wins once the user has clicked it; until then, the cached history
   // loaded with the portfolio is used, so the period and Top-6 views have data straight away.
   // An empty object counts as "no history" - a portfolio with nothing cached yet must still prompt.
@@ -286,8 +291,9 @@ export default function PerformanceChart({ holdings, refreshResult, cachedHistor
           ) : (
             <TopSectorBars
               key={`${view}-${valueFormat}-${windowDays}`}
-              charts={buildTop6Charts(holdings, history ?? {}, valueFormat, windowDays, view === 'next6' ? 'next6' : 'top6')}
+              charts={buildTop6Charts(holdings, history ?? {}, valueFormat, windowDays, view === 'next6' ? 'next6' : 'top6', minStockValue)}
               format={valueFormat}
+              hiddenNote={hiddenStocksNote(view === 'next6' ? getNextSectors(holdings) : getTopSectors(holdings), minStockValue)}
             />
           )
         ) : needsHistory ? (

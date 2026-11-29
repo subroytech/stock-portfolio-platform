@@ -704,6 +704,15 @@ layer above uses, each with a required example phrasing shown to end users via t
 - **Refresh Prices:** refreshes every included portfolio in one click, then redisplays. A stock held in several portfolios is fetched once. After the market closes, prices already fetched that day are reused, so a repeat click costs nothing extra. If one portfolio fails to refresh, the others still do, and a note says how many failed.
 - **Possible duplicate warning:** if two included portfolios hold the same stocks in identical quantities (at least 80% of the smaller one's symbols), a yellow warning names them. It is only a guess. If they are the same account uploaded twice, untick one so it isn't counted twice. Nothing is blocked.
 
+### Hiding very small stocks from the sector bar charts (2026-11)
+
+An admin-master can set a minimum stock value so tiny positions don't crowd the six sector charts. In **Admin → Config Properties**, group **Portfolio Chart Display**, there are two settings, both in whole dollars:
+
+- **Stock Value (Individual) - Min Threshold:** used on the Legacy and Flex pages.
+- **Stock Value (All) - Min Threshold:** used on the All Portfolio tab, where a stock's value is its combined value across portfolios.
+
+A stock worth less than the setting gets no bar in the Top-6 and 7-12 sector charts, on both the Allocation and Performance cards. Everything else still counts it: the sector header totals, the summary pills, the Holdings table and the other chart views. A small line under the charts says how many stocks are not shown, and it appears only when at least one is hidden. The default is 0, which hides nothing.
+
 ### Deleting your own portfolio (Soft-Delete)
 - On the Legacy Dashboard, click the pencil next to a portfolio name. The rename form shows **Save**, **Cancel**, and a **trash icon**.
 - The Flex page's portfolio buttons have the same pencil and trash icons.

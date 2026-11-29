@@ -251,6 +251,7 @@ The only route file with any public (non-`requireAuth`) routes.
 - Response: `{ portfolio }` in the same shape as `GET /portfolios/:id` (`id: "consolidated"`),
   plus per-holding `heldIn: [{ portfolioId, portfolioName, quantity }]`, `includedPortfolios`,
   and `possibleDuplicates: [{ portfolioIds, portfolioNames, matchingSymbols, ofSymbols }]`.
+  Also carries `chartMinStockValue` (Config Property `portfolio_chart_min_stock_value_all`, 0 = hide nothing).
   Quantity and cost are summed, average cost is cost-weighted, each symbol is priced once from
   its freshest row, allocation is recomputed over the merged total, `priceUpdatedAt` is the
   oldest contributing refresh, and cash is summed.
@@ -275,7 +276,7 @@ Every portfolio has a `status`: `Active`, `In-Active` (reserved; nothing sets it
 | GET | `/portfolios/:id/transactions` | `requireAuth` (owner only) | Buy/sell history for the Transaction History tab, from `tx_portfolio_action_hist`, newest first. Names come from `m_tickers`. 404 if the portfolio isn't the caller's own Active portfolio. |
 | POST | `/portfolios/:id/soft-delete` | `requireAuth` (owner only) | Owner's Delete action. Sets `status = 'Soft-Delete'`. 404 if the portfolio isn't the caller's own Active portfolio. |
 | DELETE | `/portfolios/:id` | `requireAuth` | **Narrowed:** hard-deletes only an unresolved Flex creation (`flex_template_status = 'Flex-Err'`). Any other portfolio returns 404. |
-| GET | `/portfolios/:id` | `requireAuth` | Now also returns `performanceHistory` (up to 130 days per symbol, read from the shared daily cache, no FMP calls). Each portfolio also carries `status`. |
+| GET | `/portfolios/:id` | `requireAuth` | Now also returns `performanceHistory` (up to 130 days per symbol, read from the shared daily cache, no FMP calls). Each portfolio also carries `status`, and `chartMinStockValue` (Config Property `portfolio_chart_min_stock_value_individual`; display-only minimum stock value for the sector bar charts, 0 = hide nothing). |
 
 **`/portfolio-admin`** — mounted in `app.ts` behind `requireAuth` + rate limiting; every route is gated by `portfolio_admin:manage` (granted to `admin` by migration 074).
 

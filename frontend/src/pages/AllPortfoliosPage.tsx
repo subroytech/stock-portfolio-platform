@@ -191,7 +191,7 @@ export default function AllPortfoliosPage() {
                     <AllocationModeToggle mode={allocationMode} onChange={setAllocationMode} showNextSectors={hasNextSectors(portfolio.holdings)} />
                   </div>
                   <div className="h-96">
-                    <AllocationChart holdings={portfolio.holdings} mode={allocationMode} />
+                    <AllocationChart holdings={portfolio.holdings} mode={allocationMode} minStockValue={portfolio.chartMinStockValue} />
                   </div>
                 </div>
               </div>
@@ -199,7 +199,7 @@ export default function AllPortfoliosPage() {
                 <KpiCards portfolio={portfolio} group="performance" />
                 <div className="flex flex-1 flex-col rounded-card bg-bg-card p-4 shadow-card">
                   <div className="min-h-0 flex-1">
-                    <PerformanceChart holdings={portfolio.holdings} refreshResult={refreshResult} cachedHistory={portfolio.performanceHistory} />
+                    <PerformanceChart holdings={portfolio.holdings} refreshResult={refreshResult} cachedHistory={portfolio.performanceHistory} minStockValue={portfolio.chartMinStockValue} />
                   </div>
                 </div>
               </div>

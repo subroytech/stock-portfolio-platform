@@ -66,6 +66,9 @@ export interface PortfolioDetail extends PortfolioSummary {
   // Trailing history from the shared daily cache, loaded with the portfolio. Refresh Prices
   // results (RefreshPricesResult.performanceHistory) override this only after an explicit click.
   performanceHistory: Record<string, PerformanceBar[]>;
+  // Admin-set (Config Properties) minimum position value for a stock to get a bar in the sector bar
+  // charts; 0 = show everything. Optional so older cached/mocked responses still type-check.
+  chartMinStockValue?: number;
 }
 
 // Mirrors backend/src/services/portfolio.service.ts's RefreshedHolding/

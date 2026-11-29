@@ -141,3 +141,31 @@ describe('7-12 Sectors option (2026-11-16)', () => {
     expect(screen.queryByText(/^Sector A/)).not.toBeInTheDocument();
   });
 });
+
+describe('minimum stock value threshold (2026-11-27)', () => {
+  const holdings = [
+    holding({ id: 'h1', symbol: 'BIG', sector: 'Technology', currentValue: 5000 }),
+    holding({ id: 'h2', symbol: 'TINY', sector: 'Technology', currentValue: 50 }),
+  ];
+
+  test('shows a note only when a stock is actually hidden, and the sector header still totals every stock', () => {
+    const { unmount } = render(<AllocationChart holdings={holdings} mode="top6Sectors" minStockValue={100} />);
+    expect(screen.getByTestId('hidden-stocks-note')).toHaveTextContent('1 stock under $100 not shown in the sector charts');
+    const hiddenHeader = screen.getByTestId('sector-header-value').textContent;
+    unmount();
+
+    render(<AllocationChart holdings={holdings} mode="top6Sectors" />);
+    expect(screen.queryByTestId('hidden-stocks-note')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sector-header-value').textContent).toBe(hiddenHeader);
+  });
+
+  test('no note when the threshold hides nothing', () => {
+    render(<AllocationChart holdings={holdings} mode="top6Sectors" minStockValue={10} />);
+    expect(screen.queryByTestId('hidden-stocks-note')).not.toBeInTheDocument();
+  });
+
+  test('the note is not shown in the By Sector / By Stock pies (threshold is for sector bar charts only)', () => {
+    render(<AllocationChart holdings={holdings} mode="stock" minStockValue={100} />);
+    expect(screen.queryByTestId('hidden-stocks-note')).not.toBeInTheDocument();
+  });
+});

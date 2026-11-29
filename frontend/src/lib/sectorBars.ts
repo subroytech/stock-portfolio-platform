@@ -45,6 +45,22 @@ export function getNextSectors(holdings: PortfolioHolding[]): SectorGroup[] {
   return rankSectors(holdings).slice(TOP_SECTOR_COUNT, TOP_SECTOR_COUNT * 2);
 }
 
+// Sector bar charts only (2026-11-27): a holding worth less than `min` dollars is left out of the BARS.
+// Sector choice/ranking and header totals are computed from the full list elsewhere, so a hidden stock
+// still counts toward its sector's total. min of 0/undefined hides nothing.
+export function isBelowChartMin(holding: PortfolioHolding, min?: number): boolean {
+  return !!min && min > 0 && holding.currentValue < min;
+}
+
+// "3 stocks under $100 not shown..." - null when nothing in `groups` is hidden, so the note only
+// appears when it actually applies. Counts only stocks in the sectors being displayed.
+export function hiddenStocksNote(groups: SectorGroup[], min?: number): string | null {
+  if (!min || min <= 0) return null;
+  const n = groups.reduce((sum, g) => sum + g.holdings.filter((h) => isBelowChartMin(h, min)).length, 0);
+  if (n === 0) return null;
+  return `${n} stock${n === 1 ? '' : 's'} under $${min.toLocaleString('en-US')} not shown in the sector charts`;
+}
+
 // The "7-12 Sectors" option is offered only when there's a seventh sector to show.
 export function hasNextSectors(holdings: PortfolioHolding[]): boolean {
   return rankSectors(holdings).length > TOP_SECTOR_COUNT;

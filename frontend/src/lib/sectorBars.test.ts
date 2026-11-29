@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PortfolioHolding } from '../api/portfolios';
 import type { PerformanceBar } from './performanceMath';
 import {
-  calcTrailingChange, fmtDollarTick, fmtSectorTotal, fmtSignedDollarK, fmtSignedPercent, getNextSectors, getTopSectors, hasNextSectors, isMarketOpenEastern,
+  calcTrailingChange, fmtDollarTick, fmtSectorTotal, fmtSignedDollarK, fmtSignedPercent, getNextSectors, getTopSectors, hasNextSectors, hiddenStocksNote, isBelowChartMin, isMarketOpenEastern,
 } from './sectorBars';
 
 function holding(overrides: Partial<PortfolioHolding> & { symbol: string }): PortfolioHolding {
@@ -163,5 +163,28 @@ describe('sector pages: top 6, 7-12, and top 12 (2026-11-16)', () => {
     expect(hasNextSectors(sectorHoldings(6))).toBe(false);
     expect(hasNextSectors(sectorHoldings(7))).toBe(true);
     expect(getNextSectors(sectorHoldings(6))).toEqual([]);
+  });
+});
+
+describe('chart minimum stock value (2026-11-27)', () => {
+  it('isBelowChartMin hides only strictly-below stocks, and nothing when the threshold is 0/unset', () => {
+    const h = holding({ symbol: 'A', currentValue: 100 });
+    expect(isBelowChartMin(h, 101)).toBe(true);
+    expect(isBelowChartMin(h, 100)).toBe(false);
+    expect(isBelowChartMin(h, 0)).toBe(false);
+    expect(isBelowChartMin(h, undefined)).toBe(false);
+  });
+
+  it('hiddenStocksNote counts only hidden stocks in the groups shown, and is null when none are hidden', () => {
+    const groups = getTopSectors([
+      holding({ symbol: 'A', sector: 'Tech', currentValue: 900 }),
+      holding({ symbol: 'B', sector: 'Tech', currentValue: 50 }),
+      holding({ symbol: 'C', sector: 'Energy', currentValue: 20 }),
+    ]);
+    expect(hiddenStocksNote(groups, 100)).toBe('2 stocks under $100 not shown in the sector charts');
+    expect(hiddenStocksNote(groups, 30)).toBe('1 stock under $30 not shown in the sector charts');
+    expect(hiddenStocksNote(groups, 10)).toBeNull();
+    expect(hiddenStocksNote(groups, 0)).toBeNull();
+    expect(hiddenStocksNote(groups, undefined)).toBeNull();
   });
 });

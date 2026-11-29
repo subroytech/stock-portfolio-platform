@@ -111,3 +111,25 @@ describe('PerformanceChart', () => {
     expect(screen.getByTestId('performance-view-select')).toHaveValue('all');
   });
 });
+
+describe('minimum stock value threshold (2026-11-27)', () => {
+  const refreshResult: RefreshPricesResult = {
+    holdings: [],
+    performanceHistory: { BIG: makeBars(30), TINY: makeBars(30) },
+  };
+  const holdings = [
+    holding({ id: 'h1', symbol: 'BIG', sector: 'Technology', currentValue: 5000 }),
+    holding({ id: 'h2', symbol: 'TINY', sector: 'Technology', currentValue: 50, quantity: 1 }),
+  ];
+
+  test('note appears only when a stock is hidden, and the sector header total still includes the hidden stock', () => {
+    const { unmount } = render(<PerformanceChart holdings={holdings} refreshResult={refreshResult} minStockValue={100} />);
+    expect(screen.getByTestId('hidden-stocks-note')).toHaveTextContent('1 stock under $100 not shown in the sector charts');
+    const withThreshold = screen.getByTestId('sector-header-value').textContent;
+    unmount();
+
+    render(<PerformanceChart holdings={holdings} refreshResult={refreshResult} />);
+    expect(screen.queryByTestId('hidden-stocks-note')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sector-header-value').textContent).toBe(withThreshold);
+  });
+});

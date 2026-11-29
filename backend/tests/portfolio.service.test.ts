@@ -1,4 +1,5 @@
 jest.mock('../src/db/pool', () => ({ pool: { query: jest.fn(), connect: jest.fn() } }));
+jest.mock('../src/services/configProperty.service', () => ({ getConfigInt: jest.fn().mockResolvedValue(0) }));
 jest.mock('../src/services/marketData.service');
 // Partial mock (keeps the real MissingUserApiKeyError class, so `instanceof`
 // checks in tests below are against the real thing, not an automocked
@@ -22,6 +23,7 @@ jest.mock('../src/services/portfolioTemplate.service', () => ({
 jest.mock('../src/services/flexQuota.service');
 
 import { pool } from '../src/db/pool';
+import { getConfigInt } from '../src/services/configProperty.service';
 import * as marketData from '../src/services/marketData.service';
 import * as userSubscription from '../src/services/userSubscription.service';
 import * as portfolioTemplateService from '../src/services/portfolioTemplate.service';
@@ -83,6 +85,19 @@ describe('getPortfolio', () => {
   test('returns null when not found or not owned', async () => {
     mockQuery.mockResolvedValueOnce({ rows: [] });
     expect(await getPortfolio('user-1', 'nope')).toBeNull();
+  });
+
+  test('returns the INDIVIDUAL chart threshold from Config Properties', async () => {
+    (getConfigInt as jest.Mock).mockImplementation(async (key: string) => (key === 'portfolio_chart_min_stock_value_individual' ? 100 : 7));
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ id: '1', name: 'Fidelity', broker: null, created_at: 't1', updated_at: 't1' }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+    const result = await getPortfolio('user-1', '1');
+    expect(result?.chartMinStockValue).toBe(100);
+    (getConfigInt as jest.Mock).mockReset();
+    (getConfigInt as jest.Mock).mockResolvedValue(0);
   });
 
   test('returns full detail with computed aggregates', async () => {

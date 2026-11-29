@@ -3,7 +3,7 @@ import { memo, useRef } from 'react';
 import { Pie } from 'react-chartjs-2';
 import type { PortfolioHolding } from '../api/portfolios';
 import { formatAsOf, formatWholeCurrency } from '../lib/format';
-import { fmtSectorTotal, getNextSectors, getTopSectors } from '../lib/sectorBars';
+import { fmtSectorTotal, getNextSectors, getTopSectors, hiddenStocksNote, isBelowChartMin } from '../lib/sectorBars';
 import TopSectorBars from './TopSectorBars';
 
 export type AllocationMode = 'sector' | 'stock' | 'todayDollar' | 'top6Sectors' | 'next6Sectors';
@@ -11,6 +11,8 @@ export type AllocationMode = 'sector' | 'stock' | 'todayDollar' | 'top6Sectors' 
 interface AllocationChartProps {
   holdings: PortfolioHolding[];
   mode: AllocationMode;
+  // Sector bar charts only: stocks worth less than this are not drawn (totals still include them).
+  minStockValue?: number;
 }
 
 // Bright floral palette (vivid azalea pink, iris purple, leaf green, marigold
@@ -158,7 +160,7 @@ function oldestAsOf(holdings: { priceUpdatedAt: string | null }[]): string | nul
 // in-place Chart.js update instead of a fresh mount and crashes under jsdom
 // (no `canvas` package). Memoizing skips the re-render entirely when
 // `holdings`/`mode` are unchanged, which is also just less wasted work in production.
-function AllocationChart({ holdings, mode }: AllocationChartProps) {
+function AllocationChart({ holdings, mode, minStockValue }: AllocationChartProps) {
   // jsdom (no `canvas` package) crashes on an in-place Chart.js update when
   // this component re-renders with a new `holdings` reference but the same
   // `mode` (e.g. after a refresh) - forcing a remount whenever the prop
@@ -257,14 +259,14 @@ function AllocationChart({ holdings, mode }: AllocationChartProps) {
     const charts = sectors.map((g) => ({
       sector: g.sector,
       headerValue: { text: fmtSectorTotal(g.totalValue), tone: 'neutral' as const },
-      labels: g.holdings.map((h) => h.symbol),
+      labels: g.holdings.filter((h) => !isBelowChartMin(h, minStockValue)).map((h) => h.symbol),
       series: [{
         label: 'Value',
-        color: g.holdings.map((_, i) => PALETTE[i % PALETTE.length]),
-        data: g.holdings.map((h) => h.currentValue),
+        color: g.holdings.filter((h) => !isBelowChartMin(h, minStockValue)).map((_, i) => PALETTE[i % PALETTE.length]),
+        data: g.holdings.filter((h) => !isBelowChartMin(h, minStockValue)).map((h) => h.currentValue),
       }],
     }));
-    return <TopSectorBars key={`${mode}-${remountTick.current}`} charts={charts} format="dollar" />;
+    return <TopSectorBars key={`${mode}-${remountTick.current}`} charts={charts} format="dollar" hiddenNote={hiddenStocksNote(sectors, minStockValue)} />;
   }
 
   const grouped = new Map<string, number>();

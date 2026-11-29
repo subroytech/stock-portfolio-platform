@@ -1,4 +1,5 @@
 jest.mock('../src/db/pool', () => ({ pool: { query: jest.fn(), connect: jest.fn() } }));
+jest.mock('../src/services/configProperty.service', () => ({ getConfigInt: jest.fn().mockResolvedValue(0) }));
 jest.mock('../src/services/marketData.service');
 jest.mock('../src/services/userSubscription.service', () => ({
   ...jest.requireActual('../src/services/userSubscription.service'),
@@ -10,8 +11,10 @@ jest.mock('../src/services/flexQuota.service');
 import { pool } from '../src/db/pool';
 import * as marketData from '../src/services/marketData.service';
 import * as userSubscription from '../src/services/userSubscription.service';
+import { getConfigInt } from '../src/services/configProperty.service';
 import { getConsolidatedPortfolio, refreshConsolidatedPrices } from '../src/services/portfolio.service';
 
+const mockGetConfigInt = getConfigInt as jest.Mock;
 const mockQuery = pool.query as unknown as jest.Mock;
 const mockGetQuotes = marketData.getQuotes as jest.Mock;
 const mockGetHistorical = marketData.getHistorical as jest.Mock;
@@ -42,6 +45,25 @@ beforeEach(() => {
 });
 
 describe('getConsolidatedPortfolio', () => {
+  test('reports the ALL-view chart threshold from Config Properties (not the individual one)', async () => {
+    mockGetConfigInt.mockImplementation(async (key: string) => (key === 'portfolio_chart_min_stock_value_all' ? 500 : 99));
+    mockQuery
+      .mockResolvedValueOnce({ rows: PORTFOLIO_ROWS })
+      .mockResolvedValueOnce({ rows: [holding('1', 'ITB', '45', '100', null)] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+    const result = await getConsolidatedPortfolio('user-1');
+    expect(result.chartMinStockValue).toBe(500);
+    mockGetConfigInt.mockReset();
+    mockGetConfigInt.mockResolvedValue(0);
+  });
+
+  test('an empty selection reports a 0 threshold', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: PORTFOLIO_ROWS });
+    const result = await getConsolidatedPortfolio('user-1', ['nope']);
+    expect(result.chartMinStockValue).toBe(0);
+  });
+
   test('merges holdings across portfolios, sums cash, and reports which portfolios were included', async () => {
     mockQuery
       .mockResolvedValueOnce({ rows: PORTFOLIO_ROWS }) // listPortfolios

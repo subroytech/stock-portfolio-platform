@@ -1,4 +1,5 @@
 jest.mock('../src/db/pool', () => ({ pool: { query: jest.fn(), connect: jest.fn() } }));
+jest.mock('../src/services/configProperty.service', () => ({ getConfigInt: jest.fn().mockResolvedValue(0) }));
 // The new Flex describe blocks below push this file's total real request count well past the
 // default 30-per-user/60s limit (express-rate-limit's in-memory store persists across every
 // test in this file, all using the same authCookie/user id) - not something these tests are
