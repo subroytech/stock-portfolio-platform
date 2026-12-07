@@ -215,3 +215,14 @@ describe('getHistorical', () => {
     await expect(getHistorical('AAPL', 'bad-key')).rejects.toThrow(/Invalid or expired FMP API key/);
   });
 });
+
+describe('failure capture (silent-failure fix)', () => {
+  test('classifyFmpError maps fmpGet/fetch errors to reason codes', () => {
+    const { classifyFmpError } = require('../src/services/marketData.service');
+    expect(classifyFmpError(new Error('FMP rate limit reached. Please wait'))).toBe('rate_limit');
+    expect(classifyFmpError(new Error('Invalid or expired FMP API key.'))).toBe('invalid_key');
+    expect(classifyFmpError(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }))).toBe('timeout');
+    expect(classifyFmpError(new Error('fetch failed'))).toBe('network');
+    expect(classifyFmpError(new Error('HTTP 500'))).toBe('http_error');
+  });
+});

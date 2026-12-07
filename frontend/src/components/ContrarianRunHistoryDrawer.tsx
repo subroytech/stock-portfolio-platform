@@ -1,4 +1,6 @@
-import { useRunHistoryList, getRunCompleteness, type RunHistoryListItem } from '../api/contrarianFinder';
+import { useState } from 'react';
+import { useRunHistoryList, useDeleteRun, getRunCompleteness, type RunHistoryListItem } from '../api/contrarianFinder';
+import { useSession } from '../api/auth';
 
 interface ContrarianRunHistoryDrawerProps {
   isOpen: boolean;
@@ -30,6 +32,13 @@ export default function ContrarianRunHistoryDrawer({ isOpen, onClose, onSelectRu
   // enabled: only fetched while actually open - reopening after the first
   // time reuses TanStack's own cache rather than re-fetching every time.
   const history = useRunHistoryList(isOpen);
+  const { data: session } = useSession();
+  // Admin-master only (contrarian_finder:delete_run) - the icon is a convenience, the backend
+  // route enforces the same permission.
+  const canDelete = session?.permissions?.includes('contrarian_finder:delete_run') ?? false;
+  const deleteRun = useDeleteRun();
+  const [incompleteOnly, setIncompleteOnly] = useState(false);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -54,6 +63,12 @@ export default function ContrarianRunHistoryDrawer({ isOpen, onClose, onSelectRu
           </button>
         </div>
 
+        <label className="flex items-center gap-2 border-b border-border px-4 py-2 text-xs text-text-secondary">
+          <input type="checkbox" checked={incompleteOnly} onChange={(e) => setIncompleteOnly(e.target.checked)} data-testid="run-history-incomplete-only" />
+          Incomplete runs only
+        </label>
+        {deleteRun.isError && <p className="px-4 py-2 text-xs text-danger" data-testid="run-history-delete-error">Could not delete that run.</p>}
+
         <div className="flex-1 overflow-y-auto">
           {history.isLoading && <p className="p-4 text-sm text-text-secondary">Loading…</p>}
           {history.isError && <p className="p-4 text-sm text-danger">Could not load run history.</p>}
@@ -62,28 +77,48 @@ export default function ContrarianRunHistoryDrawer({ isOpen, onClose, onSelectRu
               No older runs yet — once more scans are run, they&apos;ll show up here.
             </p>
           )}
-          {history.data?.runs.map((run, index) => {
+          {history.data?.runs.filter((run) => !incompleteOnly || run.status === 'Incomplete').map((run, index) => {
             const { isComplete } = getRunCompleteness(run.params, run.scanned, run.universeSize);
             return (
-              <button
-                key={run.id}
-                type="button"
-                onClick={() => onSelectRun(run)}
-                data-testid={`run-history-row-${run.id}`}
-                className={`block w-full border-b border-border px-4 py-3 text-left hover:bg-border/40 ${index % 2 === 1 ? 'bg-bg-primary' : ''}`}
-              >
-                {/* truncate (nowrap + ellipsis) is a safety net, not the primary fix - the compact
-                    timestamp format above is what actually gets this onto one line at this width;
-                    truncate just guarantees it stays one line even for an outlier-long value.
-                    isComplete kept as a short suffix, not the full "X of N" - the drawer's fixed
-                    max-w-sm width has no room for it, and a complete run (the common case) needs
-                    no extra text at all. */}
-                <p className="truncate text-xs text-text-primary">
-                  <span className="font-semibold">{formatCompactTimestamp(run.completedAt)}</span>
-                  <span className="text-text-secondary"> · {run.params.threshold}% Threshold - {run.params.scanDays} Day Window</span>
-                  {!isComplete && <span className="font-medium text-warning"> · Partial</span>}
-                </p>
-              </button>
+              <div key={run.id} className={`flex items-center border-b border-border hover:bg-border/40 ${index % 2 === 1 ? 'bg-bg-primary' : ''}`}>
+                <button
+                  type="button"
+                  onClick={() => onSelectRun(run)}
+                  data-testid={`run-history-row-${run.id}`}
+                  className="block min-w-0 flex-1 px-4 py-3 text-left"
+                >
+                  <p className="truncate text-xs text-text-primary">
+                    <span className="font-semibold">{formatCompactTimestamp(run.completedAt)}</span>
+                    <span className="text-text-secondary"> · {run.params.threshold}% Threshold - {run.params.scanDays} Day Window</span>
+                    {!isComplete && <span className="font-medium text-warning"> · Partial</span>}
+                    {run.status === 'Incomplete' && (
+                      <span className="font-medium text-danger" data-testid={`run-history-incomplete-${run.id}`}> · Incomplete ({run.failedCount ?? 0} failed)</span>
+                    )}
+                  </p>
+                </button>
+                {canDelete && (
+                  confirmId === run.id ? (
+                    <span className="flex flex-none items-center gap-1 pr-3 text-xs">
+                      <button
+                        type="button" data-testid={`run-history-confirm-delete-${run.id}`} disabled={deleteRun.isPending}
+                        onClick={() => deleteRun.mutate(run.id, { onSettled: () => setConfirmId(null) })}
+                        className="rounded-btn bg-danger px-2 py-1 font-semibold text-white"
+                      >
+                        Delete
+                      </button>
+                      <button type="button" onClick={() => setConfirmId(null)} className="rounded-btn border border-border px-2 py-1 text-text-secondary">Cancel</button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button" aria-label="Delete run" title="Delete this run" data-testid={`run-history-delete-${run.id}`}
+                      onClick={() => setConfirmId(run.id)}
+                      className="flex-none px-3 text-text-muted hover:text-danger"
+                    >
+                      🗑
+                    </button>
+                  )
+                )}
+              </div>
             );
           })}
         </div>

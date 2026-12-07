@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.models.contrarian_finder import RawStockData, ScanQuality, ScanResult, StrengthSignal
 from app.scoring.momentum import mw_bb, mw_rsi, mw_sma
@@ -10,7 +10,38 @@ from app.scoring.momentum import mw_bb, mw_rsi, mw_sma
 # app/scoring/momentum.py for the strength screen - no re-porting needed.
 
 
-def compute_scan_result(data: RawStockData, quality: ScanQuality, scan_days: int = 7) -> ScanResult:
+def _nth_sunday(year: int, month: int, n: int) -> date:
+    first = date(year, month, 1)
+    return first + timedelta(days=(6 - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def _eastern_offset_hours(now_utc: datetime) -> int:
+    # US Eastern without tzdata (not installed on Windows): DST runs from the 2nd Sunday of March
+    # 2:00 AM EST (07:00 UTC) to the 1st Sunday of November 2:00 AM EDT (06:00 UTC).
+    y = now_utc.year
+    start = datetime(y, 3, _nth_sunday(y, 3, 2).day, 7, tzinfo=timezone.utc)
+    end = datetime(y, 11, _nth_sunday(y, 11, 1).day, 6, tzinfo=timezone.utc)
+    return -4 if start <= now_utc < end else -5
+
+
+def latest_session_date(now_utc: datetime) -> str:
+    """Date of the most recent US session whose price a live quote would currently reflect.
+
+    Weekend, or a weekday before the 9:30 AM ET open -> the previous weekday (the quote is still
+    that session's close). Otherwise (market open, or after the close) -> today. No holiday
+    calendar, same simplification as the rest of the app.
+    """
+    et = now_utc + timedelta(hours=_eastern_offset_hours(now_utc))
+    d = et.date()
+    before_open = et.hour * 60 + et.minute < 9 * 60 + 30
+    if d.weekday() >= 5 or before_open:
+        d -= timedelta(days=1)
+        while d.weekday() >= 5:
+            d -= timedelta(days=1)
+    return d.isoformat()
+
+
+def compute_scan_result(data: RawStockData, quality: ScanQuality, scan_days: int = 7, now: datetime | None = None) -> ScanResult:
     symbol = data.symbol
     q = data.quote
     hist = data.historicalBars
@@ -25,8 +56,12 @@ def compute_scan_result(data: RawStockData, quality: ScanQuality, scan_days: int
     if len(hist) < scan_days + 1:
         return ScanResult(symbol=symbol, filterFail=False, noData=True)
 
-    today = datetime.now(timezone.utc).date().isoformat()
-    mkt_closed = hist[0].date == today
+    # "Market closed" = the newest bar IS the latest session, so the live quote price equals
+    # hist[0].close and no extra day exists beyond it. This used to compare hist[0] to today's UTC
+    # date, which on a weekend (or Monday pre-open, or after ~8 PM ET) never matched - so the
+    # quote was treated as an extra day and the start bar came out one trading day too recent
+    # (a "10-day" window covered 9 trading days).
+    mkt_closed = hist[0].date == latest_session_date(now or datetime.now(timezone.utc))
     end_price = hist[0].close if mkt_closed else price
     start_bar = hist[scan_days] if mkt_closed else hist[scan_days - 1]
     start_close = start_bar.close if start_bar else None
@@ -82,4 +117,5 @@ def compute_scan_result(data: RawStockData, quality: ScanQuality, scan_days: int
 
 
 def assemble_scan_batch(stocks: list[RawStockData], quality: ScanQuality, scan_days: int = 7) -> list[ScanResult]:
-    return [compute_scan_result(s, quality, scan_days) for s in stocks]
+    now = datetime.now(timezone.utc)
+    return [compute_scan_result(s, quality, scan_days, now) for s in stocks]

@@ -74,6 +74,18 @@ export async function scanBatch(req: Request, res: Response, next: NextFunction)
       cf.assembleScanBatch(batches[idx], key, quality, clampedScanDays),
       updateAllTickerData === true ? cf.refreshTickerDataBatch(batches[idx], key, 'all') : Promise.resolve(undefined),
     ]);
+    // Symbols whose FMP calls rejected (timeout/rate limit/...) - previously indistinguishable
+    // from "filtered out". Drives the failure banner and the run's Complete/Incomplete status.
+    const failedResults = results.filter((r) => r.fetchError);
+    const failures = {
+      failed: failedResults.length,
+      attempted: results.length,
+      byReason: failedResults.reduce<Record<string, number>>((acc, r) => { acc[r.fetchError as string] = (acc[r.fetchError as string] ?? 0) + 1; return acc; }, {}),
+      symbols: failedResults.slice(0, 100).map((r) => r.symbol),
+    };
+    if (failures.failed > 0) {
+      console.error(`[contrarian-finder] batch ${idx}: ${failures.failed}/${failures.attempted} symbols failed to load`, failures.byReason);
+    }
     // fetchStockData() (contrarianFinder.service.ts) makes 2 real FMP calls per symbol in the
     // batch - /quote and /historical-price-eod - same two-call-per-symbol shape as
     // portfolio.service.ts's refreshPrices(). Doesn't additionally count the optional
@@ -99,15 +111,15 @@ export async function scanBatch(req: Request, res: Response, next: NextFunction)
           qualityPreset: typeof qualityPreset === 'string' ? qualityPreset : 'standard',
           scanDays: clampedScanDays,
         };
-        newRunRowId = await cf.saveLastScan(userId, runTier, { universeSize: universe.length, scanned: results.length, params, results });
+        newRunRowId = await cf.saveLastScan(userId, runTier, { universeSize: universe.length, scanned: results.length, params, results, failedCount: failures.failed });
       } else if (newRunRowId) {
-        await cf.appendRunProgress(newRunRowId, { scanned: results.length, results });
+        await cf.appendRunProgress(newRunRowId, { scanned: results.length, results, failedCount: failures.failed });
       }
     } catch (e) {
       console.error('incremental scan persistence failed', e);
     }
 
-    res.json({ batchIndex: idx, totalBatches: batches.length, universeSize: universe.length, results, tickerRefresh, runRowId: newRunRowId });
+    res.json({ batchIndex: idx, totalBatches: batches.length, universeSize: universe.length, results, tickerRefresh, runRowId: newRunRowId, failures });
   } catch (err) {
     if (err instanceof userSubscription.MissingUserApiKeyError) {
       res.status(503).json({ error: err.message });
@@ -235,6 +247,19 @@ export async function listRunHistory(req: Request, res: Response, next: NextFunc
   try {
     const runs = await cf.listRunHistory();
     res.json({ runs });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteRunHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const deleted = await cf.deleteRun(String(req.params.id));
+    if (!deleted) {
+      res.status(404).json({ error: 'No archived run found with that id.' });
+      return;
+    }
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }

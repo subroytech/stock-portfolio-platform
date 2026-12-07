@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from './client';
 
 export interface StrengthSignal {
@@ -27,6 +27,16 @@ export interface ScanResult {
   mktClosed?: boolean;
   strength?: StrengthSignal | null;
   source?: string;
+  // FMP failed to load this symbol (reason code) - distinct from filterFail (loaded, didn't pass).
+  fetchError?: string;
+}
+
+// Per-batch failure report from POST /scan-batch, accumulated across the whole scan.
+export interface ScanFailures {
+  failed: number;
+  attempted: number;
+  byReason: Record<string, number>;
+  symbols: string[];
 }
 
 export interface BatchScanInput {
@@ -57,6 +67,7 @@ interface BatchScanResponse {
   // persistence step failed - the scan itself still succeeded, just without a durability write
   // for that particular batch.
   runRowId?: string;
+  failures?: ScanFailures;
 }
 
 export interface TickerRefreshProgress {
@@ -128,7 +139,9 @@ export interface BatchScanProgress {
 // juggle fake timers against userEvent/React's act() to exercise the
 // multi-batch loop — same test-only-override trick the old backend
 // runScan()'s injectable waitSeconds used before batching moved client-side.
-const WAIT_SECONDS = import.meta.env.MODE === 'test' ? 0 : 62;
+// Raised 62 -> 75 on 2026-12-06 for extra rate-limit headroom.
+export const BATCH_WAIT_SECONDS = 75;
+const WAIT_SECONDS = import.meta.env.MODE === 'test' ? 0 : BATCH_WAIT_SECONDS;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -213,6 +226,8 @@ export interface RunHistoryListItem {
   universeSize: number;
   scanned: number;
   params: RunParams;
+  status?: 'Complete' | 'Incomplete';
+  failedCount?: number;
 }
 
 interface RunHistoryListResponse {
@@ -226,6 +241,18 @@ export function useRunHistoryList(enabled: boolean) {
     queryKey: ['contrarianFinder', 'runHistory'],
     queryFn: () => apiFetch<RunHistoryListResponse>('/contrarian-finder/run-history'),
     enabled,
+  });
+}
+
+// Admin-master only (contrarian_finder:delete_run) - removes one archived run.
+export function useDeleteRun() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiFetch<{ success: boolean }>(`/contrarian-finder/run-history/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['contrarianFinder', 'runHistory'] });
+      queryClient.invalidateQueries({ queryKey: ['contrarianFinder', 'lastScanFallback'] });
+    },
   });
 }
 
@@ -278,6 +305,8 @@ export function useContrarianBatchScan() {
   // null for a normal "Run Scan" (no second progress bar shown); populated
   // only for a "+ Mkt Cap" run, accumulating each batch's tickerRefresh count.
   const [tickerRefreshProgress, setTickerRefreshProgress] = useState<TickerRefreshProgress | null>(null);
+  // Accumulated FMP load failures for the scan in progress / just finished (null = none yet).
+  const [failures, setFailures] = useState<(ScanFailures & { runRowId?: string; completedAt?: string }) | null>(null);
 
   const setData = useCallback((next: BatchScanData | undefined) => {
     setDataState(next);
@@ -330,6 +359,8 @@ export function useContrarianBatchScan() {
     setData(undefined);
     setProgress({ phase: 'scanning', currentBatch: 1, totalBatches: null, waitRemaining: 0 });
     setTickerRefreshProgress(input.updateAllTickerData ? { completed: 0, total: 0 } : null);
+    setFailures(null);
+    const failureAcc: ScanFailures = { failed: 0, attempted: 0, byReason: {}, symbols: [] };
 
     const allResults: ScanResult[] = [];
     let totalBatches = Infinity; // unknown until the first response tells us
@@ -357,6 +388,13 @@ export function useContrarianBatchScan() {
         totalBatches = res.totalBatches;
         universeSize = res.universeSize;
         allResults.push(...res.results);
+        if (res.failures) {
+          failureAcc.failed += res.failures.failed;
+          failureAcc.attempted += res.failures.attempted;
+          for (const [r, n] of Object.entries(res.failures.byReason)) failureAcc.byReason[r] = (failureAcc.byReason[r] ?? 0) + n;
+          failureAcc.symbols.push(...res.failures.symbols);
+          setFailures(failureAcc.failed > 0 ? { ...failureAcc, byReason: { ...failureAcc.byReason }, symbols: [...failureAcc.symbols], runRowId } : null);
+        }
         setData({ universeSize, scanned: allResults.length, results: [...allResults], params });
         setProgress((p) => ({ ...p, totalBatches, currentBatch: batchIndex + 1 }));
         if (input.updateAllTickerData) {
@@ -392,7 +430,7 @@ export function useContrarianBatchScan() {
     }
   }, [setData]);
 
-  return { run, isPending, isError, error, data, progress, tickerRefreshProgress };
+  return { run, isPending, isError, error, data, progress, tickerRefreshProgress, failures };
 }
 
 // Shared cache slot for the last scan's Strength List — ContrarianFinderPage

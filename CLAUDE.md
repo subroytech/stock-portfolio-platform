@@ -50,7 +50,7 @@ is **not** kept in sync with this one.
 
 ---
 
-# Current Build State (as of 11-07)
+# Current Build State (as of 12-06 21:57)
 
 ## Phase 0 — Foundations ✅ Done
 - `backend/` + `frontend/` split in place
@@ -2943,6 +2943,18 @@ Verified 2026-11-16: frontend Vitest 920/920, typecheck clean (frontend and back
 - **Portfolio Template expander:** a chevron button (rotates when open) beside each template name opens the portfolios created from it (owner, name, status, created, last updated, holdings, market value). It uses the bound-portfolios endpoint and loads on open.
 - **Manage Portfolio:** adds Last Updated, Holdings, and Market Value columns (`HOLDINGS_METRICS_SQL` in `portfolio.service.ts`). Dates on Manage Portfolio and Portfolio Template use `formatDateTime24` (24-hour, English month abbreviations so September shows as "Sep").
 - **Docs updated:** `User Manual.md` (Summary pills and number formats section, expander wording, 24-hour dates), `Architecture.md`, `User Technical Doc/03-Test-Details.md`, and this section.
+
+## Silent-Failure Fix — Surfaced FMP Failures, Throttling, Incomplete Runs ✅ Done (2026-12-06)
+FMP calls now go through a 20-in-flight limiter plus a 250-calls/minute rolling budget (plan limit is
+300/min) with one retry; Contrarian scan fetches 10 stocks at a time, waits 75s between batches with a
+countdown dial. Failed loads are reported instead of hidden: Refresh Prices (Dashboard/Flex/All
+Portfolio) and the Contrarian scan show a red banner with a "Report to admin" button that files a
+Support ticket; "Prices as of" now shows the market date plus "N of M not updated". Migrations
+`076`/`077`: `tx_shared_contrarian_run.status`/`failed_count` (Incomplete = >10% failed loads, skipped by
+the shared last scan and retention) and admin-master-only `contrarian_finder:delete_run` with a
+delete icon in the Run History drawer. Python scorer's weekend start-bar bug fixed (Eastern-time
+"latest session"). 1191 backend / 957 frontend / 153 Python tests; banners/dial not yet browser-verified.
+Full detail in `Architecture.md` Section 1.
 
 ## Next Up
 

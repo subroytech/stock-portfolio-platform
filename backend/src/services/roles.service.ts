@@ -26,6 +26,7 @@ const PERMISSION_REQUIRES: Record<string, string> = {
   'contrarian_finder:scan_history': 'contrarian_finder:scan',
   'candlestick_question_answer:llm_calling': 'candlestick_question_answer:ask',
   'candlestick_question_answer:delete_history': 'candlestick_question_answer:ask',
+  'contrarian_finder:delete_run': 'contrarian_finder:view_history',
 };
 
 // Config Properties (2026-08-24) is system-level configuration - the user's own call was that
@@ -36,7 +37,7 @@ const PERMISSION_REQUIRES: Record<string, string> = {
 // requirePermission like everything else) - only *which roles this one specific key can be
 // granted to* is hardcoded. Small explicit set, not a general per-permission role-allowlist
 // system, since this is currently the only such case.
-const ADMIN_MASTER_ONLY_PERMISSIONS = new Set(['config_properties:manage', 'users:impersonate']);
+const ADMIN_MASTER_ONLY_PERMISSIONS = new Set(['config_properties:manage', 'users:impersonate', 'contrarian_finder:delete_run']);
 
 export interface Role {
   id: string;

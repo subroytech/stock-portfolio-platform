@@ -166,7 +166,7 @@ describe('refreshConsolidatedPrices', () => {
 
     const result = await refreshConsolidatedPrices('user-1', []);
 
-    expect(result).toEqual({ performanceHistory: {}, fmpQuoteCallCount: 0, fmpHistoricalCallCount: 0, refreshedCount: 0, failedCount: 0 });
+    expect(result).toEqual({ performanceHistory: {}, fmpQuoteCallCount: 0, fmpHistoricalCallCount: 0, refreshedCount: 0, failedCount: 0, failures: [], symbolsAttempted: 0 });
     expect(mockGetQuotes).not.toHaveBeenCalled();
   });
 

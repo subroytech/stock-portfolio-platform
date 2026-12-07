@@ -82,3 +82,55 @@ export function contrarianSeverityClass(changePct: number): string {
   if (changePct <= -20) return 'text-danger font-semibold';
   return 'text-warning font-semibold';
 }
+
+// ---- "Prices as of" market-session labelling ----------------------------------------------
+// priceUpdatedAt is when WE wrote the row, not which market day the quote is for (a pre-open
+// 1:17 AM write holds the PREVIOUS close). So derive the market session each write belongs to:
+// weekend / before 9:30 AM ET -> the previous weekday's close; weekday after 4 PM ET -> that
+// day's close; weekday 9:30-16:00 ET -> live. No holiday calendar (same simplification as the
+// backend's isMarketOpenNow).
+interface MarketSession { date: string; live: boolean }
+
+function etClock(d: Date): { y: number; m: number; day: number; minutes: number; dow: number } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: 'numeric', hourCycle: 'h23', weekday: 'short',
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  const dow = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
+  return { y: Number(get('year')), m: Number(get('month')), day: Number(get('day')), minutes: Number(get('hour')) * 60 + Number(get('minute')), dow };
+}
+
+export function marketSessionOf(d: Date): MarketSession {
+  const c = etClock(d);
+  const cal = new Date(Date.UTC(c.y, c.m - 1, c.day));
+  const iso = () => cal.toISOString().slice(0, 10);
+  const stepBackToWeekday = () => {
+    do { cal.setUTCDate(cal.getUTCDate() - 1); } while (cal.getUTCDay() === 0 || cal.getUTCDay() === 6);
+  };
+  const weekend = c.dow === 0 || c.dow === 6;
+  if (weekend) {
+    while (cal.getUTCDay() === 0 || cal.getUTCDay() === 6) cal.setUTCDate(cal.getUTCDate() - 1);
+    return { date: iso(), live: false };
+  }
+  if (c.minutes < 9 * 60 + 30) { stepBackToWeekday(); return { date: iso(), live: false }; }
+  if (c.minutes >= 16 * 60) return { date: iso(), live: false };
+  return { date: iso(), live: true };
+}
+
+export interface PricesAsOf { label: string; notUpdated: number; total: number }
+
+// null when no holding has ever been refreshed. The label reflects the OLDEST holding's session
+// (don't overclaim freshness); notUpdated counts holdings older than the current session.
+export function describePricesAsOf(updatedAts: Array<string | null | undefined>, now: Date = new Date()): PricesAsOf | null {
+  const stamps = updatedAts.filter((t): t is string => !!t).sort();
+  if (stamps.length === 0) return null;
+  const sessions = stamps.map((t) => marketSessionOf(new Date(t)));
+  const current = marketSessionOf(now);
+  const oldest = sessions[0];
+  const notUpdated = sessions.filter((s) => s.date < current.date).length;
+  const label = oldest.live
+    ? formatAsOf(stamps[0])
+    : `${new Date(`${oldest.date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })} close`;
+  return { label, notUpdated, total: stamps.length };
+}

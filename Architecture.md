@@ -78,7 +78,7 @@ Key shifts from today:
 
 ---
 
-## Section 1 — Accomplished Till 11-07
+## Section 1 — Accomplished Till 12-06 21:57
 
 ### Phase 0 — Foundations ✅ Done
 - `backend/`/`frontend/` split; `frontend/index.html` is still a placeholder.
@@ -2559,6 +2559,46 @@ into all three call sites sharing that cache key (`marketData.service.ts`'s `get
 4 new backend tests, 4 existing assertions updated, `tsc`/lint clean. **Live-verified**: NVDA's
 change flipped from a stale -9.26% to a genuine +2.78% after a re-refresh; the portfolio's split
 went from a suspicious uniform ~9-14% "crash" to a realistic mixed day (22 gainers/14 losers).
+
+---
+
+### Silent-failure fix: surfaced FMP failures, throttling, Incomplete runs ✅ Done (2026-12-06)
+
+Built 2026-12-06 after a Contrarian Finder scan reported 453 of 481 symbols as "filtered out" and an
+"All Portfolio" Refresh Prices left most holdings on Thursday's quotes — both were really FMP
+connect timeouts from firing hundreds of calls at once, swallowed by `Promise.allSettled` and
+indistinguishable from normal results. Confirmed live: FMP itself was healthy (direct quote calls
+for BA/INTC/MU returned Friday's close); the plan limit is **300 calls/minute per key**.
+
+**Throttle** (`marketData.service.ts` `fmpThrottled`, `utils/concurrency.ts`): every real FMP call
+for quotes, history and the scan fetch goes through a 20-in-flight limiter plus a rolling
+250-calls-per-60s budget, with one retry (1.5s) on rate-limit/timeout/network errors. The scan
+fetches 10 stocks at a time and waits 75s between batches (was 62s) with a circular countdown dial.
+
+**Visible failures**: `getQuotes`/`refreshPrices`/consolidated refresh return `failures`
+(`{symbol, kind, reason}`) and `symbolsAttempted`; `scan-batch` returns a `failures` summary and marks
+unloaded symbols `fetchError` (not `filterFail`). New `FetchFailureBanner`/`RefreshFailureNotice`
+show a red alert with the symbol list and a "Report to admin" button that files a Support ticket
+through the existing helpdesk (`POST /support/tickets`) — no new admin backend needed. The "Prices as
+of" note now shows the market date ("Fri, Dec 4, 2026 close") plus "N of M not updated"
+(`describePricesAsOf`, frontend only).
+
+**Incomplete runs (Option B, admin-master only)**: migration `076` adds `status` and `failed_count` to
+`tx_shared_contrarian_run`; a run is `Incomplete` above 10% failed loads and is skipped by the shared
+last scan and retention pruning. Migration `077` adds `contrarian_finder:delete_run` (admin-master
+only, child of `view_history`) and `DELETE /contrarian-finder/run-history/:id`; the Run History drawer
+shows an Incomplete badge, an "Incomplete only" filter and a gated delete icon.
+
+**Weekend start-bar fix** (`analysis-service` `contrarian_finder.py`): "market closed" now means the
+newest bar is the latest US session (Eastern time, computed without tzdata), replacing the old
+UTC-date comparison that made weekend/pre-open scans start one trading day too late.
+
+Backend 1191, frontend 957, analysis-service 153 tests passing; `tsc` clean both sides. **Known
+gaps**: the banners and dial were not clicked through in a browser; the Node `scanStock` rollback path
+still has the old weekend logic; no server-side admin alert table (the user-sent ticket plus a
+server error log line is the whole mechanism); other users of `getQuotes` (Momentum, Stock Preview)
+get the throttle and capture but show no banner; the incomplete-run threshold (10%) and the
+250/min budget are constants, not Config Properties.
 
 ---
 

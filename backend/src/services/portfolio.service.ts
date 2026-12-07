@@ -4,7 +4,8 @@
 
 import { pool } from '../db/pool';
 import * as marketData from './marketData.service';
-import type { HistoricalBar, Quote } from './marketData.service';
+import type { HistoricalBar, Quote, FetchFailure } from './marketData.service';
+import { classifyFmpError } from './marketData.service';
 import * as userSubscription from './userSubscription.service';
 import { applyLivePrices, HoldingLike } from './livePrices.service';
 import { ParseResult } from './parser.service';
@@ -1063,6 +1064,10 @@ export interface RefreshPricesResult {
   // fmpHistoricalCallCount is one call per unique non-crypto symbol (historySymbols.length).
   fmpQuoteCallCount: number;
   fmpHistoricalCallCount: number;
+  // Calls that REJECTED (timeout/rate limit/...), previously swallowed - surfaced so the UI can
+  // tell the user which symbols did NOT get fresh data. symbolsAttempted = distinct symbols asked.
+  failures: FetchFailure[];
+  attemptedSymbols: string[];
 }
 
 function toHoldingLike(r: HoldingRow): HoldingLike {
@@ -1112,7 +1117,7 @@ export async function refreshPrices(userId: string, portfolioId: string): Promis
      WHERE h.portfolio_id = $1`,
     [portfolioId],
   );
-  if (holdingRows.length === 0) return { holdings: [], performanceHistory: {}, fmpQuoteCallCount: 0, fmpHistoricalCallCount: 0 };
+  if (holdingRows.length === 0) return { holdings: [], performanceHistory: {}, fmpQuoteCallCount: 0, fmpHistoricalCallCount: 0, failures: [], attemptedSymbols: [] };
 
   const apiKey = await userSubscription.getDecryptedKey(userId, 'fmp');
   const holdings = holdingRows.map(toHoldingLike);
@@ -1140,6 +1145,10 @@ export async function refreshPrices(userId: string, portfolioId: string): Promis
   // getHistorical() only reports realCalls on its fulfilled path, so a rejected promise here is
   // counted as 1 real call itself, not silently dropped from the tally.
   const historyRealCalls = historyResults.reduce((sum, r) => sum + (r.status === 'fulfilled' ? r.value.realCalls : 1), 0);
+  const failures: FetchFailure[] = [...(quotesResult.failures ?? [])];
+  historyResults.forEach((r, i) => {
+    if (r.status === 'rejected') failures.push({ symbol: historySymbols[i], kind: 'history', reason: classifyFmpError(r.reason) });
+  });
 
   const results: RefreshedHolding[] = [];
   for (let i = 0; i < holdingRows.length; i++) {
@@ -1189,6 +1198,7 @@ export async function refreshPrices(userId: string, portfolioId: string): Promis
   return {
     holdings: results, performanceHistory,
     fmpQuoteCallCount: quotesResult.realCalls, fmpHistoricalCallCount: historyRealCalls,
+    failures, attemptedSymbols: [...new Set(holdingRows.map((r) => r.symbol))],
   };
 }
 
@@ -1288,6 +1298,8 @@ export interface ConsolidatedRefreshResult {
   fmpHistoricalCallCount: number;
   refreshedCount: number;
   failedCount: number;
+  failures: FetchFailure[];
+  symbolsAttempted: number; // distinct symbols across all included portfolios
 }
 
 // Refreshes every included portfolio via the existing refreshPrices(), in PARALLEL on purpose: the
@@ -1298,7 +1310,7 @@ export interface ConsolidatedRefreshResult {
 export async function refreshConsolidatedPrices(userId: string, ids?: string[]): Promise<ConsolidatedRefreshResult> {
   const included = await resolveIncludedPortfolios(userId, ids);
   if (included.length === 0) {
-    return { performanceHistory: {}, fmpQuoteCallCount: 0, fmpHistoricalCallCount: 0, refreshedCount: 0, failedCount: 0 };
+    return { performanceHistory: {}, fmpQuoteCallCount: 0, fmpHistoricalCallCount: 0, refreshedCount: 0, failedCount: 0, failures: [], symbolsAttempted: 0 };
   }
 
   const settled = await Promise.allSettled(included.map((p) => refreshPrices(userId, p.id)));
@@ -1312,8 +1324,14 @@ export async function refreshConsolidatedPrices(userId: string, ids?: string[]):
       if (!performanceHistory[symbol]) performanceHistory[symbol] = bars;
     }
   }
+  // A symbol held in several portfolios is fetched once (shared cache/coalescing) - dedupe.
+  const failureMap = new Map<string, FetchFailure>();
+  for (const f of fulfilled) for (const fl of f.value.failures) failureMap.set(`${fl.kind}:${fl.symbol}`, fl);
+  const attempted = new Set(fulfilled.flatMap((f) => f.value.attemptedSymbols)).size;
   return {
     performanceHistory,
+    failures: [...failureMap.values()],
+    symbolsAttempted: attempted,
     fmpQuoteCallCount: fulfilled.reduce((s, f) => s + f.value.fmpQuoteCallCount, 0),
     fmpHistoricalCallCount: fulfilled.reduce((s, f) => s + f.value.fmpHistoricalCallCount, 0),
     refreshedCount: fulfilled.length,

@@ -617,7 +617,7 @@ describe('refreshPrices', () => {
   test('returns empty holdings/performanceHistory when the portfolio has no holdings (skips key resolution entirely)', async () => {
     mockQuery.mockResolvedValueOnce({ rows: [{ id: '1' }] }).mockResolvedValueOnce({ rows: [] });
     const result = await refreshPrices('user-1', '1');
-    expect(result).toEqual({ holdings: [], performanceHistory: {}, fmpQuoteCallCount: 0, fmpHistoricalCallCount: 0 });
+    expect(result).toEqual({ holdings: [], performanceHistory: {}, fmpQuoteCallCount: 0, fmpHistoricalCallCount: 0, failures: [], attemptedSymbols: [] });
     expect(mockGetDecryptedKey).not.toHaveBeenCalled();
     expect(mockGetQuotes).not.toHaveBeenCalled();
   });

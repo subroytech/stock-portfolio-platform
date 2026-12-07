@@ -88,9 +88,18 @@ export interface RefreshedHolding {
   todayChangePercent: number | null;
 }
 
+// FMP calls that failed to load during a refresh (previously swallowed silently).
+export interface RefreshFailure {
+  symbol: string;
+  kind: 'quote' | 'history';
+  reason: string;
+}
+
 export interface RefreshPricesResult {
   holdings: RefreshedHolding[];
   performanceHistory: Record<string, PerformanceBar[]>;
+  failures?: RefreshFailure[];
+  symbolsAttempted?: number;
 }
 
 export interface ImportResult {
@@ -264,6 +273,8 @@ export interface ConsolidatedRefreshResponse {
   performanceHistory: Record<string, PerformanceBar[]>;
   refreshedCount: number;
   failedCount: number;
+  failures?: RefreshFailure[];
+  symbolsAttempted?: number;
 }
 
 // `ids` null = the portfolio list hasn't loaded yet (query stays disabled). The ids are sorted so

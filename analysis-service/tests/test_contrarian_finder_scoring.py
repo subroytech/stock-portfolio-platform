@@ -66,13 +66,15 @@ def test_computes_change_pct_from_scan_days_trading_days_ago_to_latest_close():
 
 
 def test_change_since_date_reflects_mkt_closed_branch_too():
-    today = datetime.now(timezone.utc).date().isoformat()
+    # Wed 2026-06-24, 4:30 PM ET (20:30 UTC): market closed, today's bar already published.
+    now = datetime(2026, 6, 24, 20, 30, tzinfo=timezone.utc)
+    today = "2026-06-24"
     hist = [
         _bar(today, 80), _bar("2026-06-19", 85), _bar("2026-06-18", 90),
         _bar("2026-06-17", 95), _bar("2026-06-16", 98), _bar("2026-06-15", 100),
     ]
     data = RawStockData(symbol="CLOSED", quote=RawQuoteData(price=81, marketCap=1e10, name="Test Co"), historicalBars=hist)
-    r = compute_scan_result(data, STANDARD_QUALITY, scan_days=5)
+    r = compute_scan_result(data, STANDARD_QUALITY, scan_days=5, now=now)
     assert r.mktClosed is True
     assert r.changeSinceDate == "2026-06-15"  # hist[5], since hist[0] is already today's close
 
@@ -121,3 +123,47 @@ def test_strength_screen_qualifies_rsi_ideal_zone_above_both_smas_no_recent_spik
     assert r.strength.rr >= 0
     assert r.strength.kF >= 0
     assert 0 <= r.strength.halfKelly <= 0.20
+
+
+# --- Weekend start-bar fix (2026-12-06) ---------------------------------------------------------
+# Sun 2026-12-06: newest bar is Fri 12-04 (the last session). The quote price IS that close, so
+# the window must start scan_days bars back from hist[0] (hist[scan_days]), not hist[scan_days-1].
+
+def _week_hist():
+    # newest first: Fri 12-04, Thu 12-03, ... 12 bars
+    dates = ["2026-12-04", "2026-12-03", "2026-12-02", "2026-12-01", "2026-11-30", "2026-11-27",
+             "2026-11-25", "2026-11-24", "2026-11-23", "2026-11-20", "2026-11-19", "2026-11-18"]
+    return [_bar(d, 100 - i) for i, d in enumerate(dates)]
+
+
+def _week_data():
+    return RawStockData(symbol="WK", quote=RawQuoteData(price=89, marketCap=1e10, name="Wk Co"), historicalBars=_week_hist())
+
+
+def test_sunday_scan_uses_scan_days_bars_back_from_friday():
+    now = datetime(2026, 12, 6, 21, 0, tzinfo=timezone.utc)  # Sunday
+    r = compute_scan_result(_week_data(), STANDARD_QUALITY, scan_days=10, now=now)
+    assert r.mktClosed is True
+    assert r.changeSinceDate == "2026-11-19"  # hist[10], a true 10-trading-day window
+
+
+def test_monday_pre_open_is_treated_like_the_weekend():
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)  # Mon 7:00 AM ET, before the open
+    r = compute_scan_result(_week_data(), STANDARD_QUALITY, scan_days=10, now=now)
+    assert r.mktClosed is True
+    assert r.changeSinceDate == "2026-11-19"
+
+
+def test_friday_evening_after_8pm_et_is_still_closed_despite_the_utc_date_rolling():
+    now = datetime(2026, 12, 5, 2, 0, tzinfo=timezone.utc)  # Fri 9 PM ET = Sat UTC
+    r = compute_scan_result(_week_data(), STANDARD_QUALITY, scan_days=10, now=now)
+    assert r.mktClosed is True
+
+
+def test_during_market_hours_the_live_quote_is_the_extra_day():
+    hist = _week_hist()[1:]  # newest bar is yesterday (Thu 12-03)
+    data = RawStockData(symbol="LIVE", quote=RawQuoteData(price=89, marketCap=1e10, name="Live Co"), historicalBars=hist)
+    now = datetime(2026, 12, 4, 16, 0, tzinfo=timezone.utc)  # Fri 11 AM ET, market open
+    r = compute_scan_result(data, STANDARD_QUALITY, scan_days=10, now=now)
+    assert r.mktClosed is False
+    assert r.changeSinceDate == hist[9].date  # hist[scan_days-1]

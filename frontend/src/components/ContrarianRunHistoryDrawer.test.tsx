@@ -93,3 +93,45 @@ describe('ContrarianRunHistoryDrawer', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+// Silent-failure fix: Incomplete status badge + filter, and the admin-master-only delete action.
+describe('ContrarianRunHistoryDrawer - status + delete', () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  const params = { threshold: 15, batchSize: 125, maxBatches: 5, qualityPreset: 'standard' as const, scanDays: 7 };
+  const statusRuns = [
+    { id: '2', completedAt: '2026-12-06T17:54:00Z', universeSize: 481, scanned: 481, params, status: 'Incomplete', failedCount: 453 },
+    { id: '1', completedAt: '2026-12-04T06:35:00Z', universeSize: 481, scanned: 481, params, status: 'Complete', failedCount: 0 },
+  ];
+
+  function setup(permissions: string[]) {
+    const spy = vi.spyOn(client, 'apiFetch').mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/auth/me') return Promise.resolve({ id: 'u', email: 'a@b.c', status: 'active', roles: [], permissions });
+      if (url === '/contrarian-finder/run-history' && !opts?.method) return Promise.resolve({ runs: statusRuns });
+      return Promise.resolve({ success: true });
+    });
+    renderDrawer();
+    return spy;
+  }
+
+  test('shows the Incomplete badge, and the filter hides Complete runs', async () => {
+    setup(['contrarian_finder:view_history']);
+    expect(await screen.findByTestId('run-history-incomplete-2')).toHaveTextContent('453 failed');
+    await userEvent.click(screen.getByTestId('run-history-incomplete-only'));
+    expect(screen.queryByTestId('run-history-row-1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('run-history-row-2')).toBeInTheDocument();
+  });
+
+  test('no delete icon without contrarian_finder:delete_run', async () => {
+    setup(['contrarian_finder:view_history']);
+    await screen.findByTestId('run-history-row-2');
+    expect(screen.queryByTestId('run-history-delete-2')).not.toBeInTheDocument();
+  });
+
+  test('with delete_run: trash -> confirm -> DELETE request', async () => {
+    const spy = setup(['contrarian_finder:view_history', 'contrarian_finder:delete_run']);
+    await userEvent.click(await screen.findByTestId('run-history-delete-2'));
+    await userEvent.click(screen.getByTestId('run-history-confirm-delete-2'));
+    expect(spy).toHaveBeenCalledWith('/contrarian-finder/run-history/2', { method: 'DELETE' });
+  });
+});

@@ -107,6 +107,8 @@ holding `permissions:manage` (i.e. `admin` or `admin-master`) can grant it to an
 highlighted "last ran X days and Y hours ago" readout, and the archive link itself now shows a
 live count — "🕘 View Archived (#NN Runs)" — instead of a bare, unlabeled button.
 
+**2026-12-06:** each run now carries a Complete / Incomplete status, with an "Incomplete runs only" filter and (for admin-master only) a delete icon — see "Fetch Failure Alerts, Report to admin, and Incomplete Runs" below.
+
 ## "Functional Access" = `contrarian_finder:scan`
 
 Both `user-contra-withKey` and `user-contra-wokey` are granted "Functional Access," while only
@@ -700,7 +702,7 @@ layer above uses, each with a required example phrasing shown to end users via t
 - **How stocks are combined:** a stock held in several portfolios becomes one row. Quantity and cost are added together, and the average cost is weighted by cost. Each stock is priced once, using its most recently refreshed price, so the same stock never shows two prices. Allocation is worked out against the combined total, and cash from all included portfolios is added into one Cash figure.
 - **Held in column:** shows the portfolio's name when only one holds the stock, or "3 portfolios" when several do. Hover to see how many shares each one holds.
 - **Major and Minor** use the same rule as everywhere else (above 2.5% allocation, or $5,000 or more) but measured against the combined total.
-- **Prices as of:** shows the oldest price refresh among the included portfolios, so it never claims to be fresher than it is.
+- **Prices as of:** shows the market date of the oldest price among the included portfolios (for example "Fri, Dec 4, 2026 close"), plus "N of M not updated" when some are older, so it never claims to be fresher than it is. See "Fetch Failure Alerts" below.
 - **Refresh Prices:** refreshes every included portfolio in one click, then redisplays. A stock held in several portfolios is fetched once. After the market closes, prices already fetched that day are reused, so a repeat click costs nothing extra. If one portfolio fails to refresh, the others still do, and a note says how many failed.
 - **Possible duplicate warning:** if two included portfolios hold the same stocks in identical quantities (at least 80% of the smaller one's symbols), a yellow warning names them. It is only a guess. If they are the same account uploaded twice, untick one so it isn't counted twice. Nothing is blocked.
 
@@ -743,6 +745,63 @@ A stock worth less than the setting gets no bar in the Top-6 and 7-12 sector cha
   - An **Active** portfolio shows a **Soft-Delete** button. Confirming hides it from its owner.
   - A **Soft-Delete** portfolio shows a permanent **Delete** button, with the same warning as Manage Portfolio.
 - Approved templates can't be deleted at all. Reject them first.
+
+## Fetch Failure Alerts, "Report to admin", and Incomplete Runs (2026-12-06)
+
+**Why this exists.** On 2026-12-06 a Contrarian Finder scan and a Refresh Prices on "All Portfolio"
+both appeared to succeed while most of their FMP calls had actually timed out. The scan counted the
+failed symbols as "filtered out" (453 of 481), and Refresh Prices quietly left most holdings on
+Thursday's prices. Failures are now shown to the user instead of hidden.
+
+**What a user sees**
+- **Refresh Prices (Dashboard, Flex and All Portfolio).** If any symbol could not be loaded, a red
+  banner appears at the top of the page, for example "Prices could not be loaded for 60 of 85
+  symbols (45 timeout, 15 FMP rate limit). Those prices are out of date." "Show symbols" lists them.
+- **Contrarian Finder scan.** A red banner adds up the failures across all batches: "98 of 481
+  symbols could not be loaded from FMP (...). These were NOT filtered out — they were never
+  evaluated, so the results may be missing stocks." Symbols that loaded fine but did not pass the
+  quality filter are still counted as "filtered out"; failed loads are now a separate category.
+- **"Prices as of" now shows the market date.** It reads for example "Prices as of Fri, Dec 4, 2026
+  close" instead of the time we wrote the row. A save made on a weekend or before the 9:30 AM ET open
+  counts as the previous weekday's close; after 4 PM ET it counts as that day's close; during market
+  hours it still shows the time. If some holdings are older than the latest session it adds an amber
+  "· N of M not updated". It follows the oldest holding, so one stale symbol never hides behind a
+  fresh-looking date. There is no holiday calendar.
+
+**Report to admin.** Both banners have a "Report to admin" button and an optional note box. Clicking
+it files a Support ticket (the same helpdesk as the Support link) with the feature, time, counts,
+reasons, the symbols, and, for scans, the run id. An admin sees it under Admin → Support Tickets as
+a new ticket. After sending, the button changes to "Reported to admin ✓" so one failure is not
+reported twice.
+
+**Failure reasons** shown in the banner: FMP rate limit, timeout, network error, invalid or expired
+FMP key, or FMP error.
+
+**How the app now protects itself from timeouts**
+- At most 20 FMP calls are in flight at once, and at most 250 are started per rolling minute (the
+  FMP plan limit is 300 per minute, so this leaves headroom). This applies to Refresh Prices,
+  Momentum, Stock Preview and the Contrarian scan.
+- A call that fails with a rate limit, timeout or network error is retried once after 1.5 seconds
+  before it counts as a failure.
+- The Contrarian scan fetches 10 stocks at a time within a batch, and waits **75 seconds** between
+  batches (it used to be 62). While waiting, a circular countdown dial shows the seconds left.
+
+**Incomplete runs (Contrarian Finder).** Each saved run now has a status. A run becomes
+**Incomplete** when more than 10% of its symbols failed to load from FMP; otherwise it is Complete.
+- The shared "last scan" that other users see, and the history retention count, only consider
+  **Complete** runs. A bad run can never replace the last good scan for viewers.
+- The Run History drawer shows a red "Incomplete (N failed)" badge on such runs, and an
+  "Incomplete runs only" checkbox filters to them.
+- **Deleting a run.** Only an **admin-master** holding `contrarian_finder:delete_run` sees a 🗑 icon
+  on each row, followed by a Delete / Cancel confirm step. The permission is a child of
+  `contrarian_finder:view_history`, has no default grants, and can only be granted to admin-master
+  (like `config_properties:manage`). A plain admin sees the badges and filter but no delete icon.
+- The user's own browser keeps the scan it just ran in session storage, so a deleted bad run can still
+  appear on that tab until the tab is closed or the scan is re-run.
+
+**Weekend scan window fix.** A scan run on a weekend, before the Monday open, or after about 8 PM ET
+used to start its window one trading day too recently (a "10-day" scan covered 9 trading days). It
+now measures exactly the chosen number of trading days back from the latest session.
 
 ## Known leftover, not cleaned up yet
 

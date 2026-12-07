@@ -43,5 +43,6 @@ router.get('/last-scan', contrarianFinderController.getLastScan);
 // own explicit requirement, not "viewing isn't the action" reasoning).
 router.get('/run-history', requirePermission('contrarian_finder:view_history'), contrarianFinderController.listRunHistory);
 router.get('/run-history/:id', requirePermission('contrarian_finder:view_history'), contrarianFinderController.getRunHistoryDetail);
+router.delete('/run-history/:id', requirePermission('contrarian_finder:delete_run'), contrarianFinderController.deleteRunHistory);
 
 export default router;

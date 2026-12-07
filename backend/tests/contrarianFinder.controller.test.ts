@@ -244,7 +244,7 @@ describe('POST /contrarian-finder/scan-batch', () => {
         .send({ batchIndex: 1, batchSize: 125, maxBatches: 3, runRowId: 'run-1' });
       expect(res.status).toBe(200);
       expect(res.body.runRowId).toBe('run-1');
-      expect(mockAppendRunProgress).toHaveBeenCalledWith('run-1', { scanned: 125, results: expect.any(Array) });
+      expect(mockAppendRunProgress).toHaveBeenCalledWith('run-1', { scanned: 125, results: expect.any(Array), failedCount: 0 });
       expect(mockSaveLastScan).not.toHaveBeenCalled();
     });
 

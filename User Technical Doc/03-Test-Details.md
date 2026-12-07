@@ -128,7 +128,15 @@ and neither substitutes for the other.
 
 ---
 
-## 3.6 Current state (as of 2026-11-16)
+## 3.6 Current state (as of 2026-12-06)
+
+- **Backend (Jest):** 60 suites, 1191 tests, all passing. New: `concurrency.test.ts` (limiter and rolling rate window), failure classification in `marketData.service.test.ts`, run status / `isIncompleteRun` / `deleteRun` / fetch-error reporting in `contrarianFinder.service.test.ts`; existing run-persistence and refresh tests updated for the new `status`, `failed_count` and `failures` shapes.
+- **Frontend (Vitest):** 82 files, 957 tests, all passing. New: `lib/pricesAsOf.test.ts` (market-session labelling), `RefreshFailureNotice.test.tsx` (banner and Report-to-admin ticket), status/filter/delete tests in `ContrarianRunHistoryDrawer.test.tsx`; the Dashboard "Prices as of" test updated to the market-date label.
+- **analysis-service (pytest):** 153 tests, all passing. New: Sunday, Monday pre-open, Friday-after-8PM-ET and market-hours cases for the scan window (`test_contrarian_finder_scoring.py`).
+- **Typecheck:** `tsc -b --noEmit` (frontend) and `tsc --noEmit` (backend) both clean. ESLint was not run for this round.
+- **Not covered by automated tests:** the failure banners and countdown dial were not clicked through in a real browser; a full end-to-end scan with the new throttle was not run at the time of writing.
+
+## Previous state (as of 2026-11-16)
 
 - **Backend (Jest):** 57 suites, 1146 tests, all passing. New since 11-04: `portfolioStatus.service.test.ts` (lifecycle status, soft delete, restore, permanent delete, admin filters), plus bound-portfolio, transaction and cached-history tests in `portfolio.service.test.ts`.
 - **Frontend (Vitest):** 79 files, 920 tests, all passing. New since 11-04: `lib/sectorBars.test.ts` (Top-6 maths, market hours, axis and header formatters), `pages/ManagePortfolioPage.test.tsx` (filters, template column, restore, permanent delete), Flex pill rename and soft-delete tests, bound-portfolio pop-up tests, and Performance view-dropdown tests.

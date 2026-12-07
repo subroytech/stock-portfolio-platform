@@ -26,7 +26,8 @@
 
 import env from '../config/env';
 import { pool } from '../db/pool';
-import { fmpGet, HistoricalBar, getProfiles } from './marketData.service';
+import { fmpGet, fmpThrottled, classifyFmpError, HistoricalBar, getProfiles } from './marketData.service';
+import type { FailureReason } from './marketData.service';
 import { mwSMA, mwRSI, mwBB } from './momentum.service';
 import { getConfigInt } from './configProperty.service';
 import * as analysisService from './analysisService';
@@ -370,6 +371,8 @@ export interface ScanResult {
   mktClosed?: boolean;
   strength?: StrengthSignal | null;
   source?: string;
+  // The FMP fetch for this symbol failed (reason code) - NOT the same as filterFail.
+  fetchError?: FailureReason;
 }
 
 export async function scanStock(sym: string, key: string, quality: ScanQuality, scanDays = 7): Promise<ScanResult> {
@@ -509,6 +512,10 @@ export interface RawStockData {
   symbol: string;
   quote: RawQuoteData | null;
   historicalBars: RawHistoricalBar[];
+  // Set ONLY when an FMP call for this symbol rejected (timeout / rate limit / network ...).
+  // Distinguishes "couldn't load" from "loaded and failed the quality filter" - previously both
+  // looked like filterFail. Stripped before the payload goes to analysis-service.
+  fetchError?: FailureReason;
 }
 
 // The FMP-fetch half of today's scanStock() (its two fmpGet calls), with no
@@ -519,12 +526,13 @@ export interface RawStockData {
 export async function fetchStockData(sym: string, key: string, scanDays = 7): Promise<RawStockData> {
   const limit = Math.max(scanDays + 2, CF_STRENGTH_LOOKBACK);
   const [qr, hr] = await Promise.allSettled([
-    fmpGet<any>(`${env.fmpBaseUrl}/quote?symbol=${sym}&apikey=${key}`),
-    fmpGet<any>(`${env.fmpBaseUrl}/historical-price-eod/full?symbol=${sym}&limit=${limit}&apikey=${key}`),
+    fmpThrottled(() => fmpGet<any>(`${env.fmpBaseUrl}/quote?symbol=${sym}&apikey=${key}`)),
+    fmpThrottled(() => fmpGet<any>(`${env.fmpBaseUrl}/historical-price-eod/full?symbol=${sym}&limit=${limit}&apikey=${key}`)),
   ]);
 
   const q = (qr.status === 'fulfilled' && qr.value) ? (Array.isArray(qr.value) ? qr.value[0] : qr.value) : null;
   const histRaw: HistoricalBar[] = (hr.status === 'fulfilled' && hr.value) ? (Array.isArray(hr.value) ? hr.value : (hr.value?.historical || [])) : [];
+  const rejected = qr.status === 'rejected' ? qr : hr.status === 'rejected' ? hr : null;
 
   const quote: RawQuoteData | null = q ? {
     price: q.price ?? null,
@@ -546,7 +554,24 @@ export async function fetchStockData(sym: string, key: string, scanDays = 7): Pr
     low: parseOrNull(h.low),
   }));
 
-  return { symbol: sym, quote, historicalBars };
+  return { symbol: sym, quote, historicalBars, ...(rejected ? { fetchError: classifyFmpError(rejected.reason) } : {}) };
+}
+
+// Stocks fetched at once within a batch (2 FMP calls each => ~20 calls in flight).
+export const CF_FETCH_CONCURRENCY = 10;
+
+// Worker pool: runs fn over items with at most `limit` in flight, preserving order.
+export async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 // Replaces today's scanBatch() as what the controller actually calls: fetches
@@ -562,10 +587,16 @@ export async function assembleScanBatch(stocks: UniverseEntry[], key: string, qu
   // failed FMP call just becomes a null quote/empty history, scored by
   // Python as a natural filterFail rather than surfaced as an error here),
   // so a plain Promise.all is enough - no allSettled/error-partitioning needed.
-  const rawData = await Promise.all(stocks.map((stock) => fetchStockData(stock.symbol, key, scanDays)));
+  // Capped concurrency: firing all ~125 stocks (250 FMP calls) at once caused
+  // connect timeouts / 429s on 2026-12-06 that were silently scored as filterFail.
+  const rawData = await mapWithConcurrency(stocks, CF_FETCH_CONCURRENCY, (stock) => fetchStockData(stock.symbol, key, scanDays));
 
-  const scored = rawData.length > 0
-    ? await analysisService.computeContrarianFinderScanBatch({ stocks: rawData, quality, scanDays: scanDays ?? 7 })
+  const fetchErrors = new Map<string, FailureReason>();
+  for (const r of rawData) if (r.fetchError) fetchErrors.set(r.symbol, r.fetchError);
+  const toScore = rawData.map(({ fetchError: _omit, ...rest }) => rest);
+
+  const scored = toScore.length > 0
+    ? await analysisService.computeContrarianFinderScanBatch({ stocks: toScore, quality, scanDays: scanDays ?? 7 })
     : [];
 
   const bySymbol = new Map(scored.map((r) => [r.symbol, r]));
@@ -578,6 +609,10 @@ export async function assembleScanBatch(stocks: UniverseEntry[], key: string, qu
     if (!result) return { symbol: stock.symbol, filterFail: true, error: true };
     result.source = stock.source;
     result.sector = sectorMap[stock.symbol] || result.sector;
+    // A symbol whose FMP call rejected is reported as a fetch error, not as "filtered out" -
+    // unless it still produced a usable result (e.g. only the secondary call failed).
+    const fetchError = fetchErrors.get(stock.symbol);
+    if (fetchError && (result.filterFail || result.noData)) return { ...result, filterFail: false, noData: false, fetchError };
     return result;
   });
 }
@@ -591,6 +626,14 @@ export interface LastScanRecord {
 }
 
 export type ContrarianRunTier = 'admin' | 'user';
+
+// A run is 'Incomplete' once more than this percentage of its scanned symbols failed to LOAD
+// (FMP timeout / rate limit / network) - not counting symbols that loaded and merely failed the
+// quality filter or had no data.
+export const CF_INCOMPLETE_FAILURE_PERCENT = 10;
+export function isIncompleteRun(failedCount: number, scanned: number): boolean {
+  return scanned > 0 && failedCount * 100 > scanned * CF_INCOMPLETE_FAILURE_PERCENT;
+}
 
 // Admin/admin-master runs keep a rolling history, capped here rather than
 // via CockroachDB's row-level TTL (added 2026-08-05) - a count-based cap,
@@ -635,9 +678,11 @@ const ADMIN_HISTORY_LIMIT_FALLBACK = 60;
 export async function saveLastScan(
   userId: string,
   runTier: ContrarianRunTier,
-  data: { universeSize: number; scanned: number; params: unknown; results: unknown },
+  data: { universeSize: number; scanned: number; params: unknown; results: unknown; failedCount?: number },
 ): Promise<string> {
-  const values = [userId, data.universeSize, data.scanned, JSON.stringify(data.params), JSON.stringify(data.results)];
+  const failedCount = data.failedCount ?? 0;
+  const status = isIncompleteRun(failedCount, data.scanned) ? 'Incomplete' : 'Complete';
+  const values = [userId, data.universeSize, data.scanned, JSON.stringify(data.params), JSON.stringify(data.results), status, failedCount];
 
   if (runTier === 'user') {
     const client = await pool.connect();
@@ -648,8 +693,8 @@ export async function saveLastScan(
         [userId],
       );
       const { rows } = await client.query<{ id: string }>(
-        `INSERT INTO tx_shared_contrarian_run (started_by, run_tier, universe_size, scanned, params, results)
-         VALUES ($1, 'user', $2, $3, $4, $5) RETURNING id`,
+        `INSERT INTO tx_shared_contrarian_run (started_by, run_tier, universe_size, scanned, params, results, status, failed_count)
+         VALUES ($1, 'user', $2, $3, $4, $5, $6, $7) RETURNING id`,
         values,
       );
       await client.query('COMMIT');
@@ -665,14 +710,14 @@ export async function saveLastScan(
   const historyLimit = await getConfigInt(ADMIN_HISTORY_RETENTION_KEY, ADMIN_HISTORY_LIMIT_FALLBACK);
 
   const { rows } = await pool.query<{ id: string }>(
-    `INSERT INTO tx_shared_contrarian_run (started_by, run_tier, universe_size, scanned, params, results)
-     VALUES ($1, 'admin', $2, $3, $4, $5) RETURNING id`,
+    `INSERT INTO tx_shared_contrarian_run (started_by, run_tier, universe_size, scanned, params, results, status, failed_count)
+     VALUES ($1, 'admin', $2, $3, $4, $5, $6, $7) RETURNING id`,
     values,
   );
   await pool.query(
     `DELETE FROM tx_shared_contrarian_run
-     WHERE run_tier = 'admin' AND id NOT IN (
-       SELECT id FROM tx_shared_contrarian_run WHERE run_tier = 'admin' ORDER BY completed_at DESC LIMIT $1
+     WHERE run_tier = 'admin' AND status = 'Complete' AND id NOT IN (
+       SELECT id FROM tx_shared_contrarian_run WHERE run_tier = 'admin' AND status = 'Complete' ORDER BY completed_at DESC LIMIT $1
      )`,
     [historyLimit],
   );
@@ -684,12 +729,16 @@ export async function saveLastScan(
 // so a batch's real cost is durable the instant its own request completes, regardless of what
 // happens to the browser a moment later. Never creates a row - callers must already hold an id
 // from saveLastScan's own return value.
-export async function appendRunProgress(id: string, data: { scanned: number; results: unknown[] }): Promise<void> {
+export async function appendRunProgress(id: string, data: { scanned: number; results: unknown[]; failedCount?: number }): Promise<void> {
+  // status flips to 'Incomplete' (never back) once the cumulative failed share passes the threshold.
   await pool.query(
     `UPDATE tx_shared_contrarian_run
-     SET scanned = scanned + $2, results = results || $3::jsonb, completed_at = now()
+     SET scanned = scanned + $2, results = results || $3::jsonb, completed_at = now(),
+         failed_count = failed_count + $4,
+         status = CASE WHEN status = 'Incomplete' OR (failed_count + $4) * 100 > (scanned + $2) * $5
+                       THEN 'Incomplete' ELSE status END
      WHERE id = $1`,
-    [id, data.scanned, JSON.stringify(data.results)],
+    [id, data.scanned, JSON.stringify(data.results), data.failedCount ?? 0, CF_INCOMPLETE_FAILURE_PERCENT],
   );
 }
 
@@ -702,7 +751,7 @@ export async function getLastScan(): Promise<LastScanRecord | null> {
     completed_at: string; universe_size: string; scanned: string; params: unknown; results: unknown;
   }>(
     `SELECT completed_at, universe_size, scanned, params, results
-     FROM tx_shared_contrarian_run ORDER BY completed_at DESC LIMIT 1`,
+     FROM tx_shared_contrarian_run WHERE status = 'Complete' ORDER BY completed_at DESC LIMIT 1`,
   );
   if (!rows[0]) return null;
   const r = rows[0];
@@ -723,6 +772,8 @@ export interface RunHistoryListItem {
   universeSize: number;
   scanned: number;
   params: unknown;
+  status: 'Complete' | 'Incomplete';
+  failedCount: number;
 }
 
 // Run History (2026-08-31, gated by contrarian_finder:view_history - see
@@ -736,8 +787,9 @@ export interface RunHistoryListItem {
 export async function listRunHistory(): Promise<RunHistoryListItem[]> {
   const { rows } = await pool.query<{
     id: string; completed_at: string; universe_size: string; scanned: string; params: unknown;
+    status: 'Complete' | 'Incomplete'; failed_count: string;
   }>(
-    `SELECT id, completed_at, universe_size, scanned, params
+    `SELECT id, completed_at, universe_size, scanned, params, status, failed_count
      FROM tx_shared_contrarian_run ORDER BY completed_at DESC`,
   );
   return rows.map((r) => ({
@@ -746,7 +798,16 @@ export async function listRunHistory(): Promise<RunHistoryListItem[]> {
     universeSize: Number(r.universe_size),
     scanned: Number(r.scanned),
     params: r.params,
+    status: r.status,
+    failedCount: Number(r.failed_count),
   }));
+}
+
+// Admin-master housekeeping (contrarian_finder:delete_run) - removes one archived run by id.
+// Returns whether a row was actually deleted.
+export async function deleteRun(id: string): Promise<boolean> {
+  const res = await pool.query('DELETE FROM tx_shared_contrarian_run WHERE id = $1', [id]);
+  return (res.rowCount ?? 0) > 0;
 }
 
 // The full record (including `results`) for one archived run, keyed by id

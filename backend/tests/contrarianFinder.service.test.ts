@@ -508,7 +508,7 @@ describe('saveLastScan / getLastScan', () => {
     expect(insertSql).toContain('INSERT INTO tx_shared_contrarian_run');
     expect(insertSql).toContain("'admin'");
     expect(insertSql).toContain('RETURNING id');
-    expect(insertParams).toEqual(['user-1', 348, 348, JSON.stringify(params), JSON.stringify(results)]);
+    expect(insertParams).toEqual(['user-1', 348, 348, JSON.stringify(params), JSON.stringify(results), 'Complete', 0]);
 
     const [pruneSql, pruneParams] = mockQuery.mock.calls[2];
     expect(pruneSql).toContain('DELETE FROM tx_shared_contrarian_run');
@@ -571,7 +571,7 @@ describe('saveLastScan / getLastScan', () => {
     expect(insertSql).toContain('INSERT INTO tx_shared_contrarian_run');
     expect(insertSql).toContain("'user'");
     expect(insertSql).toContain('RETURNING id');
-    expect(insertParams).toEqual(['user-2', 100, 100, JSON.stringify(params), JSON.stringify(results)]);
+    expect(insertParams).toEqual(['user-2', 100, 100, JSON.stringify(params), JSON.stringify(results), 'Complete', 0]);
     expect(client.query).toHaveBeenNthCalledWith(4, 'COMMIT');
     expect(client.release).toHaveBeenCalledTimes(1);
   });
@@ -610,7 +610,8 @@ describe('appendRunProgress', () => {
     expect(sql).toContain('scanned = scanned + $2');
     expect(sql).toContain('results = results || $3::jsonb');
     expect(sql).toContain('WHERE id = $1');
-    expect(params).toEqual(['run-1', 125, JSON.stringify(batchResults)]);
+    expect(params).toEqual(['run-1', 125, JSON.stringify(batchResults), 0, 10]);
+    expect(sql).toContain("'Incomplete'");
   });
 });
 
@@ -644,15 +645,15 @@ describe('listRunHistory / getRunById', () => {
     mockQuery.mockReset();
     mockQuery.mockResolvedValueOnce({
       rows: [
-        { id: '2', completed_at: '2026-08-31T10:00:00Z', universe_size: '458', scanned: '458', params: { threshold: 25 } },
-        { id: '1', completed_at: '2026-08-29T10:00:00Z', universe_size: '458', scanned: '450', params: { threshold: 30 } },
+        { id: '2', completed_at: '2026-08-31T10:00:00Z', universe_size: '458', scanned: '458', params: { threshold: 25 }, status: 'Complete', failed_count: '0' },
+        { id: '1', completed_at: '2026-08-29T10:00:00Z', universe_size: '458', scanned: '450', params: { threshold: 30 }, status: 'Incomplete', failed_count: '90' },
       ],
     });
 
     const result = await listRunHistory();
     expect(result).toEqual([
-      { id: '2', completedAt: '2026-08-31T10:00:00Z', universeSize: 458, scanned: 458, params: { threshold: 25 } },
-      { id: '1', completedAt: '2026-08-29T10:00:00Z', universeSize: 458, scanned: 450, params: { threshold: 30 } },
+      { id: '2', completedAt: '2026-08-31T10:00:00Z', universeSize: 458, scanned: 458, params: { threshold: 25 }, status: 'Complete', failedCount: 0 },
+      { id: '1', completedAt: '2026-08-29T10:00:00Z', universeSize: 458, scanned: 450, params: { threshold: 30 }, status: 'Incomplete', failedCount: 90 },
     ]);
 
     const [sql] = mockQuery.mock.calls[0];
@@ -931,5 +932,61 @@ describe('assembleScanBatch', () => {
     const results = await assembleScanBatch(stocks, 'key', { minPrice: 10, minMarketCap: 5e9 });
 
     expect(results).toEqual([{ symbol: 'DROPPED', filterFail: true, error: true }]);
+  });
+});
+
+describe('run status + deleteRun (silent-failure fix)', () => {
+  test('isIncompleteRun flips only above 10% failed', () => {
+    const { isIncompleteRun } = require('../src/services/contrarianFinder.service');
+    expect(isIncompleteRun(0, 481)).toBe(false);
+    expect(isIncompleteRun(48, 481)).toBe(false); // 9.98%
+    expect(isIncompleteRun(49, 481)).toBe(true);
+    expect(isIncompleteRun(5, 0)).toBe(false);
+  });
+
+  test('saveLastScan marks a mostly-failed run Incomplete', async () => {
+    mockQuery.mockReset();
+    mockQuery.mockResolvedValueOnce({ rows: [{ value: '60' }] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: 'run-9' }] });
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    await saveLastScan('user-1', 'admin', { universeSize: 100, scanned: 100, params: {}, results: [], failedCount: 60 });
+    expect(mockQuery.mock.calls[1][1].slice(-2)).toEqual(['Incomplete', 60]);
+  });
+
+  test('getLastScan and retention only consider Complete runs', async () => {
+    mockQuery.mockReset();
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    await getLastScan();
+    expect(mockQuery.mock.calls[0][0]).toContain("status = 'Complete'");
+  });
+
+  test('deleteRun reports whether a row was removed', async () => {
+    const { deleteRun } = require('../src/services/contrarianFinder.service');
+    mockQuery.mockReset();
+    mockQuery.mockResolvedValueOnce({ rowCount: 1 });
+    expect(await deleteRun('1')).toBe(true);
+    mockQuery.mockResolvedValueOnce({ rowCount: 0 });
+    expect(await deleteRun('2')).toBe(false);
+  });
+});
+
+describe('assembleScanBatch - fetch failures are reported, not hidden as filterFail', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; });
+
+  test('a symbol whose FMP calls rejected comes back with fetchError (not filterFail); a loaded one is untouched', async () => {
+    mockQuery.mockResolvedValue({ rows: [] });
+    mockComputeScanBatch.mockReset();
+    global.fetch = jest.fn().mockRejectedValue(new Error('HTTP 500')) as unknown as typeof fetch; // non-retryable -> no pause
+    mockComputeScanBatch.mockImplementation(({ stocks: sent }) => Promise.resolve(
+      sent.map((s: { symbol: string; fetchError?: string }) => {
+        expect(s.fetchError).toBeUndefined(); // stripped before going to analysis-service
+        return { symbol: s.symbol, filterFail: true };
+      }),
+    ));
+
+    const results = await assembleScanBatch([{ symbol: 'DOWN', tier: 1, source: 'T' }], 'key', { minPrice: 10, minMarketCap: 5e9 });
+
+    expect(results[0]).toMatchObject({ symbol: 'DOWN', filterFail: false, noData: false, fetchError: 'http_error' });
   });
 });

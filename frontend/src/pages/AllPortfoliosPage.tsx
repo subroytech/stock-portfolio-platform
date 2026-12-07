@@ -3,7 +3,8 @@ import { useConsolidatedPortfolio, usePortfolios, useRefreshConsolidatedPrices }
 import type { PortfolioSummary, RefreshPricesResult } from '../api/portfolios';
 import { useSession } from '../api/auth';
 import { ApiError } from '../api/client';
-import { formatAsOf } from '../lib/format';
+import { describePricesAsOf } from '../lib/format';
+import RefreshFailureNotice from '../components/RefreshFailureNotice';
 import { hasNextSectors } from '../lib/sectorBars';
 import KpiCards from '../components/KpiCards';
 import AllocationChart, { AllocationModeToggle } from '../components/AllocationChart';
@@ -86,15 +87,13 @@ export default function AllPortfoliosPage() {
     const keyAtClick = includedKey;
     refresh.mutate(undefined, {
       onSuccess: (res) =>
-        setRefreshState({ key: keyAtClick, result: { holdings: [], performanceHistory: res.performanceHistory }, failedCount: res.failedCount }),
+        setRefreshState({ key: keyAtClick, result: { holdings: [], performanceHistory: res.performanceHistory, failures: res.failures, symbolsAttempted: res.symbolsAttempted }, failedCount: res.failedCount }),
     });
   }
 
   // The OLDEST refresh across the merged holdings (the backend already reports each merged row's
   // oldest contributing refresh) - same "don't overclaim freshness" rule as the Dashboard.
-  const oldestPriceUpdate = portfolio
-    ? portfolio.holdings.map((h) => h.priceUpdatedAt).filter((t): t is string => t != null).sort()[0] ?? null
-    : null;
+  const pricesAsOf = portfolio ? describePricesAsOf(portfolio.holdings.map((h) => h.priceUpdatedAt)) : null;
 
   const total = portfolios?.length ?? 0;
   const includedCount = includedIds?.length ?? 0;
@@ -102,6 +101,7 @@ export default function AllPortfoliosPage() {
   return (
     <>
       <main className="flex flex-col gap-6 p-4 sm:p-6">
+        <RefreshFailureNotice failures={refreshState && refreshState.key === includedKey ? refreshState.result.failures : undefined} attempted={refreshState?.result.symbolsAttempted} portfolioLabel="All Portfolio" />
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
           <div className="flex min-w-0 flex-col gap-2">
             <div className="flex flex-wrap items-center gap-2" data-testid="all-portfolio-toggles">
@@ -148,7 +148,12 @@ export default function AllPortfoliosPage() {
                   {failedCount} {failedCount === 1 ? 'portfolio' : 'portfolios'} could not be refreshed.
                 </p>
               )}
-              {oldestPriceUpdate && <p className="text-xs text-text-muted">Prices as of {formatAsOf(oldestPriceUpdate)}</p>}
+              {pricesAsOf && (
+                <p className="text-xs text-text-muted">
+                  Prices as of {pricesAsOf.label}
+                  {pricesAsOf.notUpdated > 0 && <span className="text-warning"> · {pricesAsOf.notUpdated} of {pricesAsOf.total} not updated</span>}
+                </p>
+              )}
             </div>
           )}
         </div>

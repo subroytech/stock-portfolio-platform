@@ -129,11 +129,11 @@ describe('DashboardPage', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Fidelity' }));
     const bannerBefore = await screen.findByText(/prices as of/i);
-    expect(bannerBefore.textContent).toMatch(/Jul 15, 2026/);
+    expect(bannerBefore.textContent).toMatch(/Jul 14, 2026 close/);
 
     await userEvent.click(screen.getByRole('button', { name: /refresh prices/i }));
 
-    await screen.findByText((_, el) => el?.tagName === 'P' && /prices as of/i.test(el.textContent ?? '') && /Jul 20, 2026/.test(el.textContent ?? ''));
+    await screen.findByText((_, el) => el?.tagName === 'P' && /prices as of/i.test(el.textContent ?? '') && /Jul 17, 2026 close/.test(el.textContent ?? ''));
   });
 
   test('switching portfolios does not leak one portfolio\'s refreshed period-tab data into another\'s view (Part B fix)', async () => {

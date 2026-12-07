@@ -563,6 +563,52 @@ show results for someone else's key.
 
 ---
 
+## 2.7f Silent-failure fix: failures surfaced, FMP throttling, Incomplete runs, 2026-12-06
+
+**The incident.** A Contrarian scan returned 453 of 481 symbols as `filterFail`, and an "All
+Portfolio" Refresh Prices left most holdings on Thursday's prices. Both fired hundreds of FMP
+calls at the same instant (the scan: 125 stocks x 2 calls per batch; the refresh: every portfolio
+in parallel). Node's `fetch` hit connect timeouts, and the code swallowed every rejection
+(`Promise.allSettled`), so a failed load looked like a normal result.
+
+**1. Throttle** — `marketData.service.ts` exports `fmpThrottled(task)`, wrapping every real FMP
+network call (inside the cache's fetch function, never a cache lookup):
+`limitFmp` (a `createLimiter(20)` worker slot cap) then `takeFmpBudget` (a rolling-window
+`createRateWindow(250, 60_000)` from `utils/concurrency.ts`; FMP's plan limit is 300/min).
+One retry after 1.5s for `rate_limit`/`timeout`/`network` errors (`classifyFmpError`). The
+Contrarian `fetchStockData` uses the same wrapper and fetches 10 stocks at a time
+(`mapWithConcurrency`, `CF_FETCH_CONCURRENCY`).
+
+**2. Capture and report**
+- `getQuotes` returns `failures: FetchFailure[]` (`{ symbol, kind, reason }`); `refreshPrices`
+  adds rejected history calls and returns `failures` + `attemptedSymbols`; the consolidated refresh
+  de-duplicates them across portfolios. Controllers return `failures`/`symbolsAttempted`.
+- `fetchStockData` sets `fetchError` on a symbol whose call rejected. `assembleScanBatch` strips it
+  before the analysis-service call and, after scoring, re-marks the result with `fetchError` and
+  `filterFail:false`. `scanBatch` returns a `failures` summary and logs one error line.
+- Frontend: `FetchFailureBanner` (red alert, symbol list, note box, "Report to admin" ->
+  `POST /support/tickets`), `RefreshFailureNotice` (Dashboard/Flex/All Portfolio), a scan-wide banner
+  in `ContrarianFinderPage`. `useContrarianBatchScan` accumulates `failures` across batches.
+
+**3. Incomplete runs** — migration `076` adds `status` (default `Complete`) and `failed_count` to
+`tx_shared_contrarian_run`. `saveLastScan`/`appendRunProgress` compute `Incomplete` when failed >
+10% of scanned (`isIncompleteRun`). `getLastScan` and the admin-tier retention prune only consider
+`Complete`. Migration `077` adds `contrarian_finder:delete_run` (admin-master-only via
+`ADMIN_MASTER_ONLY_PERMISSIONS`; parent `view_history` via `PERMISSION_REQUIRES`) and
+`DELETE /contrarian-finder/run-history/:id`. The Run History drawer shows the badge, the filter, and
+the delete icon (permission-gated in the UI, enforced by the route).
+
+**4. "Prices as of"** — `lib/format.ts` `describePricesAsOf()`/`marketSessionOf()` map each
+`priceUpdatedAt` to the market session it belongs to (weekend / pre-open -> previous weekday close),
+so the label is a market date, not a write time. Frontend only; no schema change.
+
+**5. Weekend scan window** — `analysis-service/app/scoring/contrarian_finder.py`:
+`mkt_closed` now means "newest bar is the latest US session" (`latest_session_date`, Eastern time
+computed without tzdata incl. DST), replacing the old `hist[0].date == today (UTC)` check that never
+matched on weekends/pre-open/after ~8 PM ET and started the window one trading day too late.
+
+**6. UI** — inter-batch wait 62s -> 75s with a circular countdown dial (`WaitDial`).
+
 ## 2.8 Feature map — where to look for each screen
 
 | Screen | Frontend page | Backend routes/controller | Backend service(s) |

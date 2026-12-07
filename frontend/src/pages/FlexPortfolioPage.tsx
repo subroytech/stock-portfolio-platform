@@ -4,7 +4,8 @@ import type { RefreshPricesResult } from '../api/portfolios';
 import type { TemplateSummary } from '../api/portfolioTemplates';
 import { useFlexQuotaStatus, isAtOrOverLimit } from '../api/flexQuota';
 import { ApiError } from '../api/client';
-import { formatAsOf } from '../lib/format';
+import { describePricesAsOf } from '../lib/format';
+import RefreshFailureNotice from '../components/RefreshFailureNotice';
 import { xlsxFileToCsv } from '../lib/xlsxToCsv';
 import FlexTemplatePicker from '../components/FlexTemplatePicker';
 import ColumnMappingWizard, { type MappingReadyResult } from '../components/ColumnMappingWizard';
@@ -181,13 +182,12 @@ export default function FlexPortfolioPage() {
     });
   };
 
-  const oldestPriceUpdate = portfolio
-    ? portfolio.holdings.map((h) => h.priceUpdatedAt).filter((t): t is string => t != null).sort()[0] ?? null
-    : null;
+  const pricesAsOf = portfolio ? describePricesAsOf(portfolio.holdings.map((h) => h.priceUpdatedAt)) : null;
 
   return (
     <>
       <main className="flex flex-col gap-6 p-4 sm:p-6">
+        <RefreshFailureNotice failures={refreshResult?.failures} attempted={refreshResult?.symbolsAttempted} portfolioLabel={portfolio?.name ?? ''} />
         {/* Choose File / Change Template / Refresh Prices sit to the right of the portfolio
             pills on the same row (not their own full-width card below it) - deliberately
             compact, per explicit direction, since that card was taking up too much vertical
@@ -328,8 +328,11 @@ export default function FlexPortfolioPage() {
                 >
                   {refreshPrices.isPending ? 'Refreshing…' : 'Refresh Prices'}
                 </button>
-                {oldestPriceUpdate && (
-                  <p className="text-xs text-text-muted">Prices as of {formatAsOf(oldestPriceUpdate)}</p>
+                {pricesAsOf && (
+                  <p className="text-xs text-text-muted">
+                    Prices as of {pricesAsOf.label}
+                    {pricesAsOf.notUpdated > 0 && <span className="text-warning"> · {pricesAsOf.notUpdated} of {pricesAsOf.total} not updated</span>}
+                  </p>
                 )}
               </div>
             </div>

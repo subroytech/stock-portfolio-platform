@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  STRENGTH_LIST_QUERY_KEY, useContrarianBatchScan, useStockUniverse, useRunHistoryDetail, useRunHistoryList, getRunCompleteness,
+  STRENGTH_LIST_QUERY_KEY, BATCH_WAIT_SECONDS, useContrarianBatchScan, useStockUniverse, useRunHistoryDetail, useRunHistoryList, getRunCompleteness,
   type ScanResult, type RunHistoryListItem,
 } from '../api/contrarianFinder';
 import { ApiError } from '../api/client';
@@ -14,8 +14,29 @@ import StrengthListTable from '../components/StrengthListTable';
 import StockPreviewChart from '../components/StockPreviewChart';
 import StockUniverseTable from '../components/StockUniverseTable';
 import ContrarianRunHistoryDrawer from '../components/ContrarianRunHistoryDrawer';
+import FetchFailureBanner, { describeReasons } from '../components/FetchFailureBanner';
 
-const WAIT_SECONDS = 62; // matches the wait between batches in api/contrarianFinder.ts
+const WAIT_SECONDS = BATCH_WAIT_SECONDS; // matches the wait between batches in api/contrarianFinder.ts
+
+// Circular countdown dial for the inter-batch rate-limit wait.
+function WaitDial({ remaining, total }: { remaining: number; total: number }) {
+  const r = 16;
+  const c = 2 * Math.PI * r;
+  const frac = total > 0 ? Math.min(1, Math.max(0, remaining / total)) : 0;
+  return (
+    <div className="relative h-10 w-10 flex-none" data-testid="wait-dial" aria-label={`${remaining} seconds remaining`}>
+      <svg viewBox="0 0 40 40" className="h-10 w-10 -rotate-90">
+        <circle cx="20" cy="20" r={r} fill="none" strokeWidth="4" className="stroke-border" />
+        <circle
+          cx="20" cy="20" r={r} fill="none" strokeWidth="4" strokeLinecap="round"
+          className="stroke-accent" strokeDasharray={c} strokeDashoffset={c * (1 - frac)}
+          style={{ transition: 'stroke-dashoffset 1s linear' }}
+        />
+      </svg>
+      <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-text-primary">{remaining}</span>
+    </div>
+  );
+}
 
 function filterCandidates(results: ScanResult[], threshold: number): ScanResult[] {
   return results
@@ -138,7 +159,11 @@ export default function ContrarianFinderPage() {
             space while a scan is in flight. */}
         {scan.isPending && (
           <div className="flex flex-wrap items-center gap-2 rounded-card bg-bg-card p-3 shadow-card">
-            <span className="h-3.5 w-3.5 flex-none animate-spin rounded-full border-2 border-border border-t-accent" />
+            {scan.progress.phase === 'waiting' ? (
+              <WaitDial remaining={scan.progress.waitRemaining} total={WAIT_SECONDS} />
+            ) : (
+              <span className="h-3.5 w-3.5 flex-none animate-spin rounded-full border-2 border-border border-t-accent" />
+            )}
             <p className="text-xs text-text-secondary">
               {scan.progress.phase === 'waiting'
                 ? `Batch ${scan.progress.currentBatch} of ${scan.progress.totalBatches ?? '?'} done · waiting ${scan.progress.waitRemaining}s (rate-limit buffer)`
@@ -422,6 +447,29 @@ export default function ContrarianFinderPage() {
             <p>No scan results yet. Once someone with access runs a scan, results will appear here for you to filter and browse.</p>
           </div>
         )}
+
+        {!isArchiveMode && scan.failures && (() => {
+          const f = scan.failures;
+          const reasons = describeReasons(f.byReason);
+          const msg = `${f.failed} of ${f.attempted} symbols could not be loaded from FMP (${reasons}). These were NOT filtered out — they were never evaluated, so the results below may be missing stocks. Please report this to your admin.`;
+          const body = [
+            'Feature: Contrarian Finder scan',
+            `Time: ${new Date().toISOString()}`,
+            `Run id: ${f.runRowId ?? 'n/a'}`,
+            `Symbols that failed to load: ${f.failed} of ${f.attempted}`,
+            `Reasons: ${reasons}`,
+            `Symbols${f.symbols.length < f.failed ? ` (first ${f.symbols.length})` : ''}: ${f.symbols.join(', ')}`,
+          ].join('\n');
+          return (
+            <FetchFailureBanner
+              testId="scan-failure-banner"
+              message={msg}
+              reportSubject={`Contrarian Finder scan: ${f.failed} of ${f.attempted} symbols failed to load`}
+              reportBody={body}
+              symbols={f.symbols}
+            />
+          );
+        })()}
 
         {!isArchiveMode && scan.isError && (
           <div className="text-sm text-danger">

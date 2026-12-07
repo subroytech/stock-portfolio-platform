@@ -428,6 +428,8 @@ nothing at all before this table existed, because results lived only in the runn
 browser's `sessionStorage`, never anywhere shared. See `tx_` naming-convention exception note
 above for why this non-portfolio-scoped table still uses the `tx_` prefix.
 
+**2026-12-06 update — `status`/`failed_count` now exist** (migration `076`, see the column table below): the "no `status` column / every row is a completed run" statement in the next paragraph is historical. A run is now `Complete` or `Incomplete` (>10% of symbols failed to load from FMP); viewers' last scan and retention pruning ignore `Incomplete` rows, and an admin-master can delete any run from the Run History drawer (`contrarian_finder:delete_run`, migration `077`).
+
 **Write-once-per-scan, not per-batch**: the client-orchestrated batch-scan flow
 (`useContrarianBatchScan()` in `frontend/src/api/contrarianFinder.ts`) is unchanged — one row
 is written only once, when a scan reaches `phase: 'done'` successfully, with the
@@ -464,6 +466,8 @@ granted to `admin`/`admin-master` in this DB; any future role could be granted i
 | `scanned` | `INT8` | `NOT NULL` |
 | `params` | `JSONB` | `NOT NULL` — the run's actual parameters (threshold, batch size, quality preset, etc.), same shape as the frontend's `RunParams` |
 | `results` | `JSONB` | `NOT NULL` — the full `ScanResult[]` array. No JSONB-specific size cap in CockroachDB (bounded by overall row size, soft limit ~64 MiB); a real 348-symbol payload is ≈125KB (measured live via `pg_column_size`), nowhere close |
+| `status` | `VARCHAR(12)` | `NOT NULL`, default `'Complete'` (migration `076`, 2026-12-06) — `'Complete'` \| `'Incomplete'`, app-enforced. A run flips to `Incomplete` once the cumulative failed share (`failed_count` / `scanned`) exceeds 10%. `getLastScan()` and the admin-tier retention prune consider only `Complete` rows |
+| `failed_count` | `INT8` | `NOT NULL`, default `0` (migration `076`) — symbols whose FMP calls failed to load (timeout / rate limit / network), accumulated per batch by `appendRunProgress` |
 | `run_tier` | `VARCHAR(20)` | `NOT NULL`, default `'admin'` (migration `021`'s backfill value for the 2 pre-existing rows, both genuinely admin-run) — `'admin'` \| `'user'`, app-enforced vocabulary, not a DB check constraint, same convention as other free-text status columns in this schema |
 
 Indexes: `tx_shared_contrarian_run_pkey` (PK), `idx_shared_contrarian_run_started_by_run_tier`

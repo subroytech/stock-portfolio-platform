@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { usePortfolio, useRefreshPrices } from '../api/portfolios';
 import type { RefreshPricesResult, PortfolioSummary } from '../api/portfolios';
 import { ApiError } from '../api/client';
-import { formatAsOf } from '../lib/format';
+import { describePricesAsOf } from '../lib/format';
+import RefreshFailureNotice from '../components/RefreshFailureNotice';
 import PortfolioSelector from '../components/PortfolioSelector';
 import UploadImportDialog from '../components/UploadImportDialog';
 import KpiCards from '../components/KpiCards';
@@ -54,13 +55,12 @@ export default function DashboardPage({ readOnly = false, portfolioFilter }: Das
   // honesty principle as refreshPrices() itself: a holding that didn't get
   // a fresh quote keeps its old timestamp, so the aggregate "as of" banner
   // shouldn't overclaim freshness for a partially-succeeded refresh.
-  const oldestPriceUpdate = portfolio
-    ? portfolio.holdings.map((h) => h.priceUpdatedAt).filter((t): t is string => t != null).sort()[0] ?? null
-    : null;
+  const pricesAsOf = portfolio ? describePricesAsOf(portfolio.holdings.map((h) => h.priceUpdatedAt)) : null;
 
   return (
     <>
       <main className="flex flex-col gap-6 p-4 sm:p-6">
+        <RefreshFailureNotice failures={refreshResult?.failures} attempted={refreshResult?.symbolsAttempted} portfolioLabel={portfolio?.name ?? ''} />
         {/* Choose File / Refresh Prices sit to the right of the portfolio selector on the same
             row (not their own full-width card below it) - deliberately compact, per explicit
             direction, since that card was taking up too much vertical space on its own. A
@@ -84,8 +84,11 @@ export default function DashboardPage({ readOnly = false, portfolioFilter }: Das
                     {refreshPrices.error instanceof ApiError ? refreshPrices.error.message : 'Refresh failed.'}
                   </p>
                 )}
-                {oldestPriceUpdate && (
-                  <p className="text-xs text-text-muted">Prices as of {formatAsOf(oldestPriceUpdate)}</p>
+                {pricesAsOf && (
+                  <p className="text-xs text-text-muted">
+                    Prices as of {pricesAsOf.label}
+                    {pricesAsOf.notUpdated > 0 && <span className="text-warning"> · {pricesAsOf.notUpdated} of {pricesAsOf.total} not updated</span>}
+                  </p>
                 )}
               </div>
             </div>

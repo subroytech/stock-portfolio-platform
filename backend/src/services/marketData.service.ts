@@ -10,6 +10,7 @@
 // requireFmpKey()/MissingApiKeyError were removed once that left them with
 // zero callers.
 
+import { createLimiter, createRateWindow } from '../utils/concurrency';
 import env from '../config/env';
 import * as fmpDailyCache from './fmpDailyCache.service';
 
@@ -43,6 +44,52 @@ export async function fmpGet<T = any>(url: string, { timeoutMs = 20000 }: FmpGet
   }
 }
 
+// Process-wide throttle for every real FMP call made for quotes/history/scan data:
+// - at most FMP_MAX_CONCURRENT in flight (2026-12-06: bursts of hundreds of calls hit connect
+//   timeouts, and the swallowed failures left most symbols on stale prices), AND
+// - at most FMP_MAX_CALLS_PER_MINUTE admitted per rolling 60s (the plan limit is 300/min; we
+//   leave headroom), so a scan batch plus a Refresh Prices can't push the key over the limit.
+// Wrap only the REAL network call (inside the cache's fetchFn), never a cache lookup.
+const FMP_MAX_CONCURRENT = 20;
+const FMP_MAX_CALLS_PER_MINUTE = 250;
+const limitFmp = createLimiter(FMP_MAX_CONCURRENT);
+const takeFmpBudget = createRateWindow(FMP_MAX_CALLS_PER_MINUTE, 60_000);
+
+export type FailureReason = 'rate_limit' | 'timeout' | 'network' | 'invalid_key' | 'http_error';
+
+export function classifyFmpError(err: unknown): FailureReason {
+  const e = err as { name?: string; message?: string } | null;
+  const m = String(e?.message ?? err ?? '').toLowerCase();
+  if (m.includes('rate limit')) return 'rate_limit';
+  if (m.includes('invalid or expired')) return 'invalid_key';
+  if (e?.name === 'AbortError' || m.includes('aborted') || m.includes('timeout') || m.includes('timed out')) return 'timeout';
+  if (m.includes('fetch failed') || m.includes('network') || m.includes('econn')) return 'network';
+  return 'http_error';
+}
+
+export interface FetchFailure {
+  symbol: string;
+  kind: 'quote' | 'history';
+  reason: FailureReason;
+}
+
+const RETRYABLE: FailureReason[] = ['rate_limit', 'timeout', 'network'];
+const RETRY_PAUSE_MS = 1500;
+
+export async function fmpThrottled<T>(task: () => Promise<T>): Promise<T> {
+  return limitFmp(async () => {
+    await takeFmpBudget();
+    try {
+      return await task();
+    } catch (err) {
+      if (!RETRYABLE.includes(classifyFmpError(err))) throw err;
+      await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
+      await takeFmpBudget();
+      return task();
+    }
+  });
+}
+
 export interface Quote {
   price: number;
   changeDollar: number;
@@ -60,6 +107,9 @@ export interface QuotesResult {
   // feeds every caller's usageTracking.logUsage() so the Usage Audit reflects actual cost, not
   // just "how many symbols were requested" (see fmpDailyCache.service.ts's own header comment).
   realCalls: number;
+  // Symbols whose quote call REJECTED (timeout / rate limit / network / ...) - previously
+  // swallowed silently. "No data" (FMP answered with nothing) is not a failure.
+  failures: FetchFailure[];
 }
 
 // One call per symbol, all parallel, routed through the shared daily cache
@@ -74,7 +124,7 @@ export async function getQuotes(symbols: string[], apiKey: string): Promise<Quot
     symbols.map((sym) =>
       fmpDailyCache.getOrFetch(
         sym, 'quote', `GET /quote?symbol=${sym}`,
-        () => fmpGet<any>(`${env.fmpBaseUrl}/quote?symbol=${sym}&apikey=${apiKey}`, { timeoutMs: 15000 }),
+        () => fmpThrottled(() => fmpGet<any>(`${env.fmpBaseUrl}/quote?symbol=${sym}&apikey=${apiKey}`, { timeoutMs: 15000 })),
         { forceFresh: fmpDailyCache.isMarketOpenNow(), requireFreshAfterOpen: true },
       ).then((cacheResult) => {
         const data = cacheResult.data;
@@ -115,7 +165,11 @@ export async function getQuotes(symbols: string[], apiKey: string): Promise<Quot
   if (errors.length && errors[0].reason?.message?.includes('Invalid or expired FMP API key')) {
     throw new Error('Invalid or expired FMP API key. Please update your key.');
   }
-  return { quotes: map, realCalls };
+  const failures: FetchFailure[] = [];
+  results.forEach((r, i) => {
+    if (r.status === 'rejected') failures.push({ symbol: symbols[i], kind: 'quote', reason: classifyFmpError(r.reason) });
+  });
+  return { quotes: map, realCalls, failures };
 }
 
 export interface TickerProfile {
@@ -200,7 +254,7 @@ const HISTORICAL_CACHE_LIMIT = 1000;
 export async function getHistorical(symbol: string, apiKey: string, limit = 60): Promise<HistoricalResult> {
   const cacheResult = await fmpDailyCache.getOrFetch(
     symbol, 'historical-price-eod', `GET /historical-price-eod/full?symbol=${symbol}&limit=${HISTORICAL_CACHE_LIMIT}`,
-    () => fmpGet<any>(`${env.fmpBaseUrl}/historical-price-eod/full?symbol=${symbol}&limit=${HISTORICAL_CACHE_LIMIT}&apikey=${apiKey}`),
+    () => fmpThrottled(() => fmpGet<any>(`${env.fmpBaseUrl}/historical-price-eod/full?symbol=${symbol}&limit=${HISTORICAL_CACHE_LIMIT}&apikey=${apiKey}`)),
   );
   const raw = cacheResult.data;
   const bars: HistoricalBar[] = Array.isArray(raw) ? raw : (raw?.historical ?? []);

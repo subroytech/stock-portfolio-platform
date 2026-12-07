@@ -13,7 +13,7 @@ response contract. This document has almost no content overlap with it: a route 
 `POST /auth/login` appears here in full detail but never in the Ledger at all, since it makes no
 outbound API call.
 
-**Total: 104 routes across 19 files** in `backend/src/routes/`. (A past count of "79" in this
+**Total: 105 routes across 19 files** in `backend/src/routes/`. (A past count of "79" in this
 project's own notes was written before several rounds of feature work since — Flex Quota,
 Candlestick Charts, Candlestick Pattern Q&A, Usage Audit, Run History, and others all added
 routes afterward; a count of "97" followed, written 2026-10-04, before Question Templates'
@@ -238,9 +238,12 @@ The only route file with any public (non-`requireAuth`) routes.
 - Request: param `id`
 - Response: `{ holdings: [{ id, symbol, currentPrice, currentValue, gainLoss, returnPct,
   allocationPct, priceUpdatedAt, todayChangeDollar, todayChangePercent }],
-  performanceHistory: Record<symbol, HistoricalBar[]> }`
+  performanceHistory: Record<symbol, HistoricalBar[]>, failures: [{ symbol, kind: 'quote'|'history',
+  reason: 'rate_limit'|'timeout'|'network'|'invalid_key'|'http_error' }], symbolsAttempted: number }`
 - Notes: `404` portfolio not found; `503` no FMP key on file (own or fallback). Logs real
-  FMP-call counts (fire-and-forget) for Usage Audit.
+  FMP-call counts (fire-and-forget) for Usage Audit. `failures` (added 2026-12-06) lists calls
+  that rejected after one retry — previously swallowed silently; empty when everything loaded.
+  A symbol listed there kept its previous price.
 
 **`GET /portfolios/consolidated`** — Gate: requireAuth + `requireAnyPermission('portfolio_upload:legacy', 'portfolio_upload:flex')`
 - "All Portfolio" view: a read-only, computed merge of the caller's own Active portfolios.
@@ -259,7 +262,7 @@ The only route file with any public (non-`requireAuth`) routes.
 
 **`POST /portfolios/consolidated/refresh-prices`** — Gate: requireAuth + `requireAnyPermission('portfolio_upload:legacy', 'portfolio_upload:flex')`
 - Request: body `ids` (string[], optional, same semantics as above)
-- Response: `{ performanceHistory, refreshedCount, failedCount }`
+- Response: `{ performanceHistory, refreshedCount, failedCount, failures, symbolsAttempted }` — `failures` is the de-duplicated union across included portfolios (same shape as above); `symbolsAttempted` is the distinct symbol count.
 - Notes: runs the existing per-portfolio refresh for every included portfolio in parallel, so
   the shared FMP cache coalesces a symbol held in several portfolios into one real call.
   `503` when every portfolio fails for lack of an FMP key; a partial failure is reported in
@@ -390,8 +393,12 @@ Every portfolio has a `status`: `Active`, `In-Active` (reserved; nothing sets it
   clamped 1–10), `qualityPreset` (string), `scanDays` (number, clamped 1–30),
   `updateAllTickerData` (boolean), `threshold` (number), `runRowId` (string)
 - Response: `{ batchIndex, totalBatches, universeSize, results: ScanResult[], tickerRefresh?:
-  { updated, skipped }, runRowId? }`
-- Notes: `400` `batchIndex` out of range; `503` no FMP key, or the Python analysis service is
+  { updated, skipped }, runRowId?, failures: { failed, attempted, byReason: Record<reason, n>,
+  symbols: string[] (max 100) } }`
+- Notes: a symbol whose FMP calls rejected is returned with `fetchError: <reason>` and
+  `filterFail: false` — distinct from a loaded symbol that failed the quality filter. The run row
+  is saved with `status` `Incomplete` once the cumulative failed share exceeds 10%.
+  `400` `batchIndex` out of range; `503` no FMP key, or the Python analysis service is
   unreachable/erroring.
 
 **`POST /contrarian-finder/ticker-data-refresh-batch`** — Gate: requireAuth + `requirePermission('contrarian_finder:scan')`
@@ -409,17 +416,23 @@ Every portfolio has a `status`: `Active`, `In-Active` (reserved; nothing sets it
 **`GET /contrarian-finder/last-scan`** — Gate: requireAuth
 - Request: none
 - Response: `{ lastScan: { completedAt, universeSize, scanned, params, results } | null }` — the
-  single newest run across both retention tiers, visible to everyone regardless of role.
+  single newest **Complete** run across both retention tiers (Incomplete runs are skipped since
+  2026-12-06), visible to everyone regardless of role.
 
 **`GET /contrarian-finder/run-history`** — Gate: requireAuth + `requirePermission('contrarian_finder:view_history')`
 - Request: none
-- Response: `{ runs: [{ id, completedAt, universeSize, scanned, params }] }` — metadata only, the
+- Response: `{ runs: [{ id, completedAt, universeSize, scanned, params, status: 'Complete'|'Incomplete', failedCount }] }` — metadata only, the
   (potentially large) `results` blob is excluded to keep the list cheap.
 
 **`GET /contrarian-finder/run-history/:id`** — Gate: requireAuth + `requirePermission('contrarian_finder:view_history')`
 - Request: param `id`
 - Response: `{ run: { completedAt, universeSize, scanned, params, results } }` — the full record.
 - Notes: `404` unknown run id.
+
+**`DELETE /contrarian-finder/run-history/:id`** — Gate: requireAuth + `requirePermission('contrarian_finder:delete_run')` (admin-master only; child of `view_history`)
+- Request: param `id`
+- Response: `{ success: true }`
+- Notes: `404` unknown run id. Removes one archived run (any status). Added 2026-12-06.
 
 ---
 

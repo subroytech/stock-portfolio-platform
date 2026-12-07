@@ -418,10 +418,10 @@ export async function changeFlexTemplate(req: Request, res: Response, next: Next
 export async function refreshPrices(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const userId = getUserId(req);
-    const { holdings, performanceHistory, fmpQuoteCallCount, fmpHistoricalCallCount } = await portfolioService.refreshPrices(userId, getIdParam(req));
+    const { holdings, performanceHistory, fmpQuoteCallCount, fmpHistoricalCallCount, failures, attemptedSymbols } = await portfolioService.refreshPrices(userId, getIdParam(req));
     usageTracking.logUsage(userId, 'portfolio_refresh', { fmp_quote: fmpQuoteCallCount, fmp_historical: fmpHistoricalCallCount })
       .catch((e) => console.error('usage log failed', e));
-    res.json({ holdings, performanceHistory });
+    res.json({ holdings, performanceHistory, failures, symbolsAttempted: attemptedSymbols.length });
   } catch (err) {
     if (err instanceof portfolioService.PortfolioNotFoundError) {
       res.status(404).json({ error: err.message });
@@ -466,6 +466,8 @@ export async function refreshConsolidatedPrices(req: Request, res: Response, nex
       performanceHistory: result.performanceHistory,
       refreshedCount: result.refreshedCount,
       failedCount: result.failedCount,
+      failures: result.failures,
+      symbolsAttempted: result.symbolsAttempted,
     });
   } catch (err) {
     if (err instanceof portfolioService.PortfolioNotFoundError) {
