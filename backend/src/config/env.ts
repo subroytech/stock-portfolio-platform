@@ -27,8 +27,22 @@ export interface Env {
   jwtSecret: string;
   jwtExpiresIn: string;
   jwtExpiresInMs: number;
+  // "Login-as" impersonation sessions deliberately expire far sooner than a normal login - a
+  // tighter blast radius for an elevated-but-borrowed session. Its own httpOnly cookie's maxAge
+  // is set to this, same "derived, can't drift" reasoning as jwtExpiresInMs above.
+  impersonationExpiresIn: string;
+  impersonationExpiresInMs: number;
+  // Self-Registration & Password Policy - Forgot Password's challenge/reset tokens (auth
+  // .service.ts's signPasswordResetChallengeToken/signPasswordResetToken) are short-lived,
+  // stateless, single-purpose JWTs, same pattern as impersonationExpiresIn above.
+  passwordResetExpiresIn: string;
   frontendOrigin: string;
   nodeEnv: string;
+  // Number of reverse-proxy hops in front of this app (Railway's edge = 1). 0 = no proxy
+  // (local dev). Express needs this to read the real client IP from X-Forwarded-For; without
+  // it every user behind a proxy shares the proxy's IP and the per-IP rate limiter
+  // (middleware/rateLimit.ts) throttles them all together.
+  trustProxyHops: number;
 
   apiKeyEncryptionKey: string;
 }
@@ -59,8 +73,12 @@ const env: Readonly<Env> = {
   // Derived from jwtExpiresIn (not a separate env var) so the JWT lifetime and
   // the cookie's maxAge can't drift out of sync with each other.
   jwtExpiresInMs: ms((process.env.JWT_EXPIRES_IN || '7d') as ms.StringValue),
+  impersonationExpiresIn: process.env.IMPERSONATION_EXPIRES_IN || '1h',
+  impersonationExpiresInMs: ms((process.env.IMPERSONATION_EXPIRES_IN || '1h') as ms.StringValue),
+  passwordResetExpiresIn: process.env.PASSWORD_RESET_EXPIRES_IN || '10m',
   frontendOrigin: process.env.FRONTEND_ORIGIN || 'http://localhost:3000',
   nodeEnv: process.env.NODE_ENV || 'development',
+  trustProxyHops: num(process.env.TRUST_PROXY_HOPS, 0),
 
   apiKeyEncryptionKey: process.env.API_KEY_ENCRYPTION_KEY || '',
 };

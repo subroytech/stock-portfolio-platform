@@ -1,0 +1,13 @@
+# Serves the built SPA. Railway injects PORT; 8080 is the fallback for a local `docker run`.
+{
+	admin off
+}
+
+:{$PORT:8080} {
+	root * /srv
+	encode gzip
+	# React Router: any path that is not a real file falls back to index.html so deep links and
+	# hard refreshes work.
+	try_files {path} /index.html
+	file_server
+}
