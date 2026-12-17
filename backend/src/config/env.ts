@@ -38,6 +38,11 @@ export interface Env {
   passwordResetExpiresIn: string;
   frontendOrigin: string;
   nodeEnv: string;
+  // Number of reverse-proxy hops in front of this app (Railway's edge = 1). 0 = no proxy
+  // (local dev). Express needs this to read the real client IP from X-Forwarded-For; without
+  // it every user behind a proxy shares the proxy's IP and the per-IP rate limiter
+  // (middleware/rateLimit.ts) throttles them all together.
+  trustProxyHops: number;
 
   apiKeyEncryptionKey: string;
 }
@@ -73,6 +78,7 @@ const env: Readonly<Env> = {
   passwordResetExpiresIn: process.env.PASSWORD_RESET_EXPIRES_IN || '10m',
   frontendOrigin: process.env.FRONTEND_ORIGIN || 'http://localhost:3000',
   nodeEnv: process.env.NODE_ENV || 'development',
+  trustProxyHops: num(process.env.TRUST_PROXY_HOPS, 0),
 
   apiKeyEncryptionKey: process.env.API_KEY_ENCRYPTION_KEY || '',
 };

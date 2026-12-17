@@ -64,4 +64,39 @@ describe('app routing (no DB, no real FMP key required)', () => {
     const res = await request(app).get('/nope');
     expect(res.status).toBe(404);
   });
+
+  test('GET /health is public, returns 200, and never touches the DB', async () => {
+    const res = await request(app).get('/health');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: 'ok' });
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+});
+
+describe('trust proxy setting', () => {
+  const original = process.env.TRUST_PROXY_HOPS;
+  afterEach(() => {
+    if (original === undefined) delete process.env.TRUST_PROXY_HOPS;
+    else process.env.TRUST_PROXY_HOPS = original;
+  });
+
+  function loadApp(): { get: (k: string) => unknown } {
+    let loaded!: { get: (k: string) => unknown };
+    jest.isolateModules(() => {
+      // jest.isolateModules needs a synchronous load, so a static import can't be used here.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      loaded = require('../src/app').default;
+    });
+    return loaded;
+  }
+
+  test('is off by default, so local dev is unchanged', () => {
+    delete process.env.TRUST_PROXY_HOPS;
+    expect(loadApp().get('trust proxy')).toBeFalsy();
+  });
+
+  test('uses TRUST_PROXY_HOPS when set (Railway sets 1)', () => {
+    process.env.TRUST_PROXY_HOPS = '1';
+    expect(loadApp().get('trust proxy')).toBe(1);
+  });
 });

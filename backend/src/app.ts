@@ -30,6 +30,18 @@ import env from './config/env';
 
 const app = express();
 
+// Behind Railway's edge proxy, req.ip would otherwise be the proxy's address for every user.
+// Off (0) by default so local dev is unchanged; Railway sets TRUST_PROXY_HOPS=1.
+if (env.trustProxyHops > 0) {
+  app.set('trust proxy', env.trustProxyHops);
+}
+
+// Unauthenticated liveness probe for Railway's healthcheck - deliberately before the rate
+// limiters and touches neither the DB nor any upstream service.
+app.get('/health', (_req, res) => {
+  res.status(200).json({ status: 'ok' });
+});
+
 app.use(helmet());
 // credentials + an explicit origin (not '*', which credentialed requests
 // reject) — needed for the httpOnly auth cookie to cross the frontend's

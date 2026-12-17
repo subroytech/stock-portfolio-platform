@@ -13,4 +13,5 @@ COPY app/ ./app/
 
 USER appuser
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Shell form so ${PORT} expands: Railway injects PORT; falls back to 8000 elsewhere.
+CMD uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}
