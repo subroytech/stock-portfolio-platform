@@ -218,6 +218,7 @@ describe('getHistorical', () => {
 
 describe('failure capture (silent-failure fix)', () => {
   test('classifyFmpError maps fmpGet/fetch errors to reason codes', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { classifyFmpError } = require('../src/services/marketData.service');
     expect(classifyFmpError(new Error('FMP rate limit reached. Please wait'))).toBe('rate_limit');
     expect(classifyFmpError(new Error('Invalid or expired FMP API key.'))).toBe('invalid_key');

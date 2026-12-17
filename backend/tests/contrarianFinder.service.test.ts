@@ -937,6 +937,7 @@ describe('assembleScanBatch', () => {
 
 describe('run status + deleteRun (silent-failure fix)', () => {
   test('isIncompleteRun flips only above 10% failed', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { isIncompleteRun } = require('../src/services/contrarianFinder.service');
     expect(isIncompleteRun(0, 481)).toBe(false);
     expect(isIncompleteRun(48, 481)).toBe(false); // 9.98%
@@ -961,6 +962,7 @@ describe('run status + deleteRun (silent-failure fix)', () => {
   });
 
   test('deleteRun reports whether a row was removed', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { deleteRun } = require('../src/services/contrarianFinder.service');
     mockQuery.mockReset();
     mockQuery.mockResolvedValueOnce({ rowCount: 1 });
