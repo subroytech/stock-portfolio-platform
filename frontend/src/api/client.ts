@@ -42,3 +42,19 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 
   return body as T;
 }
+
+// A file download (CSV). Same credentials and 401 handling as apiFetch, but the success body is a
+// Blob instead of JSON. Errors still come back as the backend's JSON { error }.
+export async function apiDownload(path: string): Promise<Blob> {
+  const res = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
+
+  if (!res.ok) {
+    const isJson = res.headers.get('content-type')?.includes('application/json');
+    const body = isJson ? await res.json().catch(() => null) : null;
+    const message = (body as { error?: string } | null)?.error ?? `Download failed with status ${res.status}`;
+    if (res.status === 401) clearSession(queryClient, { markExpired: true });
+    throw new ApiError(res.status, message, body);
+  }
+
+  return res.blob();
+}

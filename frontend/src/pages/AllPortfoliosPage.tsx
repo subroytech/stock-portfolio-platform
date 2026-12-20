@@ -5,6 +5,7 @@ import { useSession } from '../api/auth';
 import { ApiError } from '../api/client';
 import { describePricesAsOf } from '../lib/format';
 import RefreshFailureNotice from '../components/RefreshFailureNotice';
+import DownloadCsvButton from '../components/DownloadCsvButton';
 import { hasNextSectors } from '../lib/sectorBars';
 import KpiCards from '../components/KpiCards';
 import AllocationChart, { AllocationModeToggle } from '../components/AllocationChart';
@@ -129,6 +130,11 @@ export default function AllPortfoliosPage() {
           </div>
 
           {includedCount > 0 && (
+            <div className="flex flex-wrap items-start gap-3">
+            <DownloadCsvButton
+              path={`/portfolios/consolidated/export.csv?ids=${(includedIds ?? []).join(',')}`}
+              fileLabel="All Portfolio"
+            />
             <div className="flex flex-col items-end gap-1">
               <button
                 type="button"
@@ -154,6 +160,7 @@ export default function AllPortfoliosPage() {
                   {pricesAsOf.notUpdated > 0 && <span className="text-warning"> · {pricesAsOf.notUpdated} of {pricesAsOf.total} not updated</span>}
                 </p>
               )}
+            </div>
             </div>
           )}
         </div>

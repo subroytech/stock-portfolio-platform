@@ -4,6 +4,7 @@ import type { RefreshPricesResult, PortfolioSummary } from '../api/portfolios';
 import { ApiError } from '../api/client';
 import { describePricesAsOf } from '../lib/format';
 import RefreshFailureNotice from '../components/RefreshFailureNotice';
+import DownloadCsvButton from '../components/DownloadCsvButton';
 import PortfolioSelector from '../components/PortfolioSelector';
 import UploadImportDialog from '../components/UploadImportDialog';
 import KpiCards from '../components/KpiCards';
@@ -70,6 +71,7 @@ export default function DashboardPage({ readOnly = false, portfolioFilter }: Das
           {selectedId && portfolio && (
             <div className="flex flex-wrap items-center gap-3">
               {readOnly ? null : <UploadImportDialog portfolioId={selectedId} hasExistingHoldings={portfolio.holdings.length > 0} />}
+              <DownloadCsvButton path={`/portfolios/${selectedId}/export.csv`} fileLabel={portfolio.name} />
               <div className="flex flex-col items-end gap-1">
                 <button
                   type="button"

@@ -517,6 +517,63 @@ describe('GET /portfolios/consolidated ("All Portfolio" view)', () => {
   });
 });
 
+describe('CSV download routes (2026-12)', () => {
+  const PORTFOLIO = { id: '1', name: 'Fidelity Main', broker: null, created_at: 't1', updated_at: 't1', upload_template_id: null, flex_template_status: null, status: 'Active' };
+  const HOLDING = {
+    id: 'h1', symbol: 'AAPL', name: 'Apple', quantity: '10', purchase_price: '100', current_price: '150',
+    sector: 'Tech', purchase_date: null, cost_basis: '1000', current_value: '1500', gain_loss: '500', return_pct: '50',
+    allocation_pct: null, price_updated_at: '2026-11-20T10:00:00Z', today_change_dollar: null, today_change_percent: null,
+  };
+
+  test('GET /portfolios/:id/export.csv returns a CSV attachment with the holding and the CASH row', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [PORTFOLIO] })                         // portfolio
+      .mockResolvedValueOnce({ rows: [HOLDING] })                           // holdings
+      .mockResolvedValueOnce({ rows: [{ amount: '250' }] })                 // cash
+      .mockResolvedValueOnce({ rows: [] })                                  // cached history
+      .mockResolvedValueOnce({ rows: [{ symbol: 'AAPL', market_cap: '3000000000000', is_etf: false }] }); // m_tickers
+    const res = await request(app).get('/portfolios/1/export.csv').set('Cookie', authCookie);
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/csv/);
+    expect(res.headers['content-disposition']).toMatch(/^attachment; filename="Fidelity_Main_\d{4}-\d{2}-\d{2}\.csv"$/);
+    const lines = res.text.trim().split('\r\n');
+    expect(lines[0].startsWith('portfolio_name,symbol,name,asset_type')).toBe(true);
+    expect(lines[1]).toContain('Fidelity Main,AAPL,Apple,Stock,Tech,10,100.00,150.00,1000,1500,500,50.00');
+    expect(lines[1]).toContain(',3000000000000,');
+    expect(lines[2]).toContain('CASH');
+    expect(lines[2]).toContain(',250,');
+  });
+
+  test('GET /portfolios/:id/export.csv is 404 for a portfolio the caller does not own', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    const res = await request(app).get('/portfolios/999/export.csv').set('Cookie', authCookie);
+    expect(res.status).toBe(404);
+  });
+
+  test('GET /portfolios/consolidated/export.csv is 403 without a Portfolio Upload permission', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] }); // requireAnyPermission
+    const res = await request(app).get('/portfolios/consolidated/export.csv').set('Cookie', authCookie);
+    expect(res.status).toBe(403);
+  });
+
+  test('GET /portfolios/consolidated/export.csv adds a Y column per portfolio - and is not captured by /:id/export.csv', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })                 // requireAnyPermission
+      .mockResolvedValueOnce({ rows: [PORTFOLIO, { ...PORTFOLIO, id: '2', name: 'Roth' }] }) // listPortfolios
+      .mockResolvedValueOnce({ rows: [{ ...HOLDING, portfolio_id: '1' }] }) // holdings
+      .mockResolvedValueOnce({ rows: [] })                                  // cash
+      .mockResolvedValueOnce({ rows: [] })                                  // cached history
+      .mockResolvedValueOnce({ rows: [] });                                 // m_tickers
+    const res = await request(app).get('/portfolios/consolidated/export.csv').set('Cookie', authCookie);
+    expect(res.status).toBe(200);
+    expect(res.headers['content-disposition']).toMatch(/All_Portfolio_\d{4}-\d{2}-\d{2}\.csv/);
+    const lines = res.text.trim().split('\r\n');
+    expect(lines[0].endsWith(',in_Fidelity Main,in_Roth')).toBe(true);
+    expect(lines[1].endsWith(',Y,')).toBe(true);
+    expect(lines[0]).not.toContain('held_in');
+  });
+});
+
 describe('POST /portfolios/consolidated/refresh-prices', () => {
   const PORTFOLIO = { id: '1', name: 'Fidelity', broker: null, created_at: 't1', updated_at: 't1', upload_template_id: null, flex_template_status: null, status: 'Active' };
   const HOLDING_ROW = {
