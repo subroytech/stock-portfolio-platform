@@ -50,7 +50,7 @@ is **not** kept in sync with this one.
 
 ---
 
-# Current Build State (as of 12-06 21:57)
+# Current Build State (as of 12-20 16:14)
 
 ## Phase 0 — Foundations ✅ Done
 - `backend/` + `frontend/` split in place
@@ -2955,6 +2955,15 @@ the shared last scan and retention) and admin-master-only `contrarian_finder:del
 delete icon in the Run History drawer. Python scorer's weekend start-bar bug fixed (Eastern-time
 "latest session"). 1191 backend / 957 frontend / 153 Python tests; banners/dial not yet browser-verified.
 Full detail in `Architecture.md` Section 1.
+
+## Portfolio CSV Download ✅ Done (2026-12-20, branch `feature/portfolio-csv-export`, PR pending)
+"Download CSV" beside Refresh Prices on the Legacy, Flex, and All Portfolio pages — a flat file (one row per holding plus a `CASH`
+row) for handing to an LLM for rebalancing analysis. `GET /portfolios/:id/export.csv` (owner only) and
+`GET /portfolios/consolidated/export.csv` (Portfolio Upload gate, honours `?ids=`; adds an `in_<portfolio>` column of `Y`/blank per
+included portfolio). Read-only: no FMP calls, no writes, no migration, no new permission. Whole-dollar values, two-decimal prices and
+percentages; `allocation_pct` includes cash (the screen's doesn't); 5D/30D/90D returns use the last cached close. **No P/E**
+(not in FMP's `/stable` tier on this plan). Backend 1212 / frontend 960 tests, `tsc`/lint clean; output checked against real data
+(38-row single portfolio, 84-row All Portfolio matching the screen). Full detail in `Architecture.md` Section 1.
 
 ## Next Up
 

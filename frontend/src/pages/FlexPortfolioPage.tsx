@@ -6,6 +6,7 @@ import { useFlexQuotaStatus, isAtOrOverLimit } from '../api/flexQuota';
 import { ApiError } from '../api/client';
 import { describePricesAsOf } from '../lib/format';
 import RefreshFailureNotice from '../components/RefreshFailureNotice';
+import DownloadCsvButton from '../components/DownloadCsvButton';
 import { xlsxFileToCsv } from '../lib/xlsxToCsv';
 import FlexTemplatePicker from '../components/FlexTemplatePicker';
 import ColumnMappingWizard, { type MappingReadyResult } from '../components/ColumnMappingWizard';
@@ -319,6 +320,7 @@ export default function FlexPortfolioPage() {
                   </p>
                 )}
               </div>
+              <DownloadCsvButton path={`/portfolios/${selectedId}/export.csv`} fileLabel={portfolio.name} />
               <div className="flex flex-col items-end gap-1">
                 <button
                   type="button"

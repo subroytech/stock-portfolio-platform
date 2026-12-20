@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import * as portfolioService from '../services/portfolio.service';
+import * as portfolioExportService from '../services/portfolioExport.service';
 import { parseFile, isRobinhoodTxt } from '../services/parser.service';
 import * as flexParser from '../services/flexParser.service';
 import * as portfolioTemplateService from '../services/portfolioTemplate.service';
@@ -451,6 +452,36 @@ export async function getConsolidated(req: Request, res: Response, next: NextFun
   try {
     const portfolio = await portfolioService.getConsolidatedPortfolio(getUserId(req), parseIncludedIds(req.query.ids));
     res.json({ portfolio });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// --- CSV download (2026-12) ---------------------------------------------------------------------
+
+function sendCsv(res: Response, file: portfolioExportService.PortfolioCsvFile): void {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).send(file.csv);
+}
+
+export async function exportOne(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const file = await portfolioExportService.buildPortfolioExport(getUserId(req), getIdParam(req));
+    if (!file) {
+      res.status(404).json({ error: 'Portfolio not found.' });
+      return;
+    }
+    sendCsv(res, file);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function exportConsolidated(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    sendCsv(res, await portfolioExportService.buildConsolidatedExport(getUserId(req), parseIncludedIds(req.query.ids)));
   } catch (err) {
     next(err);
   }

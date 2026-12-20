@@ -715,6 +715,19 @@ An admin-master can set a minimum stock value so tiny positions don't crowd the 
 
 A stock worth less than the setting gets no bar in the Top-6 and 7-12 sector charts, on both the Allocation and Performance cards. Everything else still counts it: the sector header totals, the summary pills, the Holdings table and the other chart views. A small line under the charts says how many stocks are not shown, and it appears only when at least one is hidden. The default is 0, which hides nothing.
 
+### Downloading a portfolio as a CSV file (2026-12)
+
+Click **Download CSV**, next to Refresh Prices, on the Legacy, Flex, or All Portfolio page. It saves a spreadsheet-style file named like `Fidelity-Legacy_2026-12-20.csv`. The file is meant to be uploaded to ChatGPT, Claude, or similar when you want a second opinion on rebalancing. It costs no market-data calls.
+
+- **One row per stock**, largest position first, and a final **CASH** row.
+- **Columns:** portfolio name, symbol, name, asset type (Stock / ETF / Crypto / Cash), sector, quantity, average cost and current price per share, cost basis, market value, gain/loss in dollars and percent, allocation %, the sector's allocation %, today's change in dollars and percent, 5-, 30- and 90-day returns, market cap, first purchase date, and when the price was last updated. A blank cell means the value isn't known.
+- **Number formats:** dollar amounts are whole dollars; prices and percentages have two decimals. Because of rounding, the rows can differ from the portfolio total by a dollar or two.
+- **All Portfolio** adds one column per included portfolio, named `in_<portfolio name>`, with a **Y** where you hold that stock in that portfolio. Only the portfolios ticked on the page get a column.
+- **Allocation includes cash:** `allocation_pct` is each position's share of holdings plus cash, so it can differ from the Alloc % column on screen, which counts holdings only.
+- **Freshness:** the 5/30/90-day returns use the last saved closing price, not the live price. Click **Refresh Prices** first if you want today's figures. Crypto has no history and shows blank.
+- There is no P/E column; your market-data plan doesn't supply it.
+- The file contains your real holdings. Anything you upload to an outside service is outside this app's control.
+
 ### Deleting your own portfolio (Soft-Delete)
 - On the Legacy Dashboard, click the pencil next to a portfolio name. The rename form shows **Save**, **Cancel**, and a **trash icon**.
 - The Flex page's portfolio buttons have the same pencil and trash icons.

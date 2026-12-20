@@ -78,7 +78,7 @@ Key shifts from today:
 
 ---
 
-## Section 1 — Accomplished Till 12-06 21:57
+## Section 1 — Accomplished Till 12-20 16:14
 
 ### Phase 0 — Foundations ✅ Done
 - `backend/`/`frontend/` split; `frontend/index.html` is still a placeholder.
@@ -2601,6 +2601,31 @@ get the throttle and capture but show no banner; the incomplete-run threshold (1
 250/min budget are constants, not Config Properties.
 
 ---
+
+## Portfolio CSV Download (for LLM rebalancing analysis) ✅ Done (2026-12-20)
+
+A "Download CSV" button beside Refresh Prices on the Legacy, Flex, and All Portfolio pages, built so a
+portfolio can be handed to ChatGPT/Claude for re-adjustment analysis. Read-only: no FMP calls, no DB
+writes, no migration, no new permission.
+
+- **Routes:** `GET /portfolios/:id/export.csv` (owner only, 404 otherwise) and `GET /portfolios/consolidated/export.csv`
+  (same `portfolio_upload:legacy`/`:flex` gate as the All Portfolio view; accepts the same `?ids=`). The
+  consolidated route is registered before `/:id/export.csv`.
+- **Build:** `portfolioExport.service.ts` reuses `getPortfolio()`/`getConsolidatedPortfolio()` (so the file matches the
+  screen) plus one `m_tickers` read (market cap, ETF flag); `portfolioExport.ts` is the pure, unit-tested CSV builder.
+- **Shape:** one flat table, one row per holding sorted by market value, plus a final `CASH` row. Columns: portfolio_name, symbol,
+  name, asset_type (Stock/ETF/Crypto/Cash), sector, quantity, avg_cost_per_share_usd, current_price_usd, cost_basis_usd,
+  market_value_usd, unrealized_gain_loss_usd, unrealized_return_pct, allocation_pct, sector_allocation_pct, today_change_usd,
+  today_change_pct, return_5d/30d/90d_pct, market_cap_usd, first_purchase_date, price_as_of. All Portfolio adds one
+  `in_<portfolio name>` column per included portfolio (`Y` where the stock is held, blank otherwise); there is no `held_in` column.
+- **Formats:** dollar values are whole dollars; prices and percentages have two decimals; quantity keeps its fractions. No `$` or `,`.
+  Unknown values are blank. Text starting with `=`, `+`, `-` or `@` gets a leading apostrophe so a spreadsheet won't run it as a formula.
+- **Deliberate differences from the screen:** `allocation_pct` is measured against holdings **plus cash** (the on-screen Alloc % is
+  holdings only), so the rows including CASH add to 100%. The 5D/30D/90D returns use the last cached close (not the live price) from
+  the shared daily cache, and are blank for crypto or a symbol with no cached history. Rounded whole-dollar rows can differ from the
+  portfolio total by a dollar or two.
+- **Not included:** P/E and other fundamentals (FMP's `/stable` tier has no `pe` field on this plan; deriving it costs 1–2 FMP calls per symbol).
+- **Tests:** 18 new backend tests (14 builder, 4 routes), 3 new frontend tests.
 
 ## Section 2 — Next Step
 

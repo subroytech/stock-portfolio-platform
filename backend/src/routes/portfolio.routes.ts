@@ -17,7 +17,13 @@ router.post('/flex', requirePermission('portfolio_upload:flex'), portfolioContro
 router.get('/consolidated', requireAnyPermission('portfolio_upload:legacy', 'portfolio_upload:flex'), portfolioController.getConsolidated);
 router.post('/consolidated/refresh-prices', requireAnyPermission('portfolio_upload:legacy', 'portfolio_upload:flex'), portfolioController.refreshConsolidatedPrices);
 
+// CSV download of the same merged view (2026-12) - same gate as the view itself. Must stay above
+// /:id/export.csv so "consolidated" is never captured as an :id.
+router.get('/consolidated/export.csv', requireAnyPermission('portfolio_upload:legacy', 'portfolio_upload:flex'), portfolioController.exportConsolidated);
+
 router.get('/:id', portfolioController.getOne);
+// CSV download of one portfolio (2026-12) - ownership-only gate, like every other /:id read.
+router.get('/:id/export.csv', portfolioController.exportOne);
 // Transaction History tab (Holdings table, next to Major/Minor) - no extra permission, same
 // ownership-only gate as every other /:id route here.
 router.get('/:id/transactions', portfolioController.getTransactionHistory);
